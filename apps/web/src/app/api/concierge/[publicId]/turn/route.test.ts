@@ -757,14 +757,16 @@ describe("POST /api/concierge/[publicId]/turn — what a refusal costs", () => {
     // A distinct id, so the retry can only find it by reading the 503.
     dbFns.createConciergeConversation.mockResolvedValue({ id: "c-opened" });
     dbFns.getConciergeConversation.mockResolvedValue({ ...CONVERSATION, id: "c-opened" });
-    // Luna and its gpt-4o-mini fallback both fail (a transport error is transient, so the fallback is tried).
-    fetchMock.mockRejectedValueOnce(new Error("timeout")).mockRejectedValueOnce(new Error("timeout"));
+    // Every model attempt fails, however many the route makes (today luna, then its gpt-4o-mini fallback: a
+    // transport error is transient). The default reply comes back before the retry.
+    fetchMock.mockRejectedValue(new Error("timeout"));
     const res = await firstTurn();
     expect(res.status).toBe(503);
     const body = await res.json() as { conversationId?: string };
     expect(body).toEqual({ error: "unavailable", conversationId: "c-opened" });
     // The retry the page now sends, on whatever id the 503 carried. Had it
     // carried none, this is a first turn again and opens a second row.
+    fetchMock.mockResolvedValue(modelReplies("Yes, we do."));
     const retry = await post({
       conversationId: body.conversationId ?? null, text: "do you build tables?", locale: "en",
       [RENDER_TOKEN_FIELD]: signRenderToken(Date.now() - 3_000, PUBLIC_ID), [HONEYPOT_FIELD]: "",
@@ -1486,8 +1488,9 @@ describe("POST /api/concierge/[publicId]/turn — usage: one website chat, bille
   // conversation id, so a `!priorId`-only gate never billed that chat at all.
   // "First answered turn" is what bills, whichever request it happens on.
   it("a failed first reply, then a retry that is answered, bills the chat exactly once", async () => {
-    // Luna and its gpt-4o-mini fallback both fail (a transport error is transient, so the fallback is tried).
-    fetchMock.mockRejectedValueOnce(new Error("timeout")).mockRejectedValueOnce(new Error("timeout"));
+    // Every model attempt fails, however many the route makes (today luna, then its gpt-4o-mini fallback: a
+    // transport error is transient). The default reply comes back before the retry.
+    fetchMock.mockRejectedValue(new Error("timeout"));
     const failed = await firstTurn();
     expect(failed.status).toBe(503);
     const { conversationId } = await failed.json() as { conversationId: string };
@@ -1497,6 +1500,7 @@ describe("POST /api/concierge/[publicId]/turn — usage: one website chat, bille
     // The failed turn appended nothing, so the stored transcript is empty.
     expect(dbFns.appendConciergeTurns).not.toHaveBeenCalled();
     dbFns.getConciergeConversation.mockResolvedValue({ ...CONVERSATION, transcript: [] });
+    fetchMock.mockResolvedValue(modelReplies("Yes, we do."));
     const retry = await post({ conversationId, text: "do you build tables?", locale: "en" });
     expect(retry.status).toBe(200);
     await flushAfter();

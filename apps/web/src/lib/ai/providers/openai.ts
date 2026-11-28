@@ -27,8 +27,9 @@ export function modelBodyFields(p: ModelParams): Record<string, unknown> {
  * The fields of a Chat Completions body that `model`'s rule (prices.ts, MODEL_RULES) refuses, each named so a
  * failure says what to fix: a cap under the other field, a reasoning effort it refuses (or a missing one it
  * requires, or one it accepts only without `tools` while the body carries them), JSON mode it lacks. Empty
- * means the body fits. model-rules.test.ts runs it over the body this provider sends for every task row. Not applied at request time: the rows are constants that test already
- * covers, and the model spike (scripts/model-spike-lib.ts) sends refused variants through modelBodyFields on purpose.
+ * means the body fits. model-rules.test.ts runs it over the body this provider sends for every task row. Not
+ * applied at request time: the rows are constants that test already covers, and the model spike
+ * (scripts/model-spike-lib.ts) sends refused variants through modelBodyFields on purpose.
  */
 export function refusedBy(model: PricedModel, body: Record<string, unknown>): string[] {
   const rule = MODEL_RULES[model];
