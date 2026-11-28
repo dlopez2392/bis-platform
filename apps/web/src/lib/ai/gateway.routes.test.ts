@@ -58,18 +58,18 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
-describe("the task table's requests, byte for byte (model switch PR 2: four tasks on gpt-6-luna, their old gpt-4o-mini body behind them)", () => {
+describe("the task table's requests, byte for byte (model switch PR 2 and 2b: every task on gpt-6-luna, its old gpt-4o-mini body behind it)", () => {
   // The exact body each task's primary sends: same fields, same values, same order.
   const primary: Record<AiTask, Record<string, unknown>> = {
-    web_chat: { model: "gpt-4o-mini", messages: MESSAGES, max_tokens: 500 },
+    web_chat: { model: "gpt-6-luna", messages: MESSAGES, max_completion_tokens: 500, reasoning_effort: "none" },
     call_summary: { model: "gpt-6-luna", messages: MESSAGES, reasoning_effort: "none" },
     call_card: { model: "gpt-6-luna", messages: MESSAGES, response_format: { type: "json_object" }, max_completion_tokens: 300, reasoning_effort: "none" },
     call_proposals: { model: "gpt-6-luna", messages: MESSAGES, response_format: { type: "json_object" }, max_completion_tokens: 2000, reasoning_effort: "none" },
     record_summary: { model: "gpt-6-luna", messages: MESSAGES, max_completion_tokens: 400, reasoning_effort: "none" },
   };
-  // The body each task sent before the switch, which is now its fallback's (the web chat has none until PR 2b).
-  const fallback: Record<AiTask, Record<string, unknown> | undefined> = {
-    web_chat: undefined,
+  // The body each task sent before the switch, which is now its fallback's.
+  const fallback: Record<AiTask, Record<string, unknown>> = {
+    web_chat: { model: "gpt-4o-mini", messages: MESSAGES, max_tokens: 500 },
     call_summary: { model: "gpt-4o-mini", messages: MESSAGES },
     call_card: { model: "gpt-4o-mini", messages: MESSAGES, response_format: { type: "json_object" }, max_tokens: 300 },
     call_proposals: { model: "gpt-4o-mini", messages: MESSAGES, response_format: { type: "json_object" }, max_tokens: 2000 },
@@ -80,12 +80,11 @@ describe("the task table's requests, byte for byte (model switch PR 2: four task
     expect((await aiComplete(openGateDb().db, base({ task, fetchImpl }))).ok).toBe(true);
     expect(raw).toEqual([JSON.stringify(primary[task])]);
   });
-  it.each(AI_TASK_NAMES)("%s after a 503: its fallback sends exactly the pre-switch body, or there is none (mutations: a fallback dropped, added to web_chat, or changed -> FAILS)", async (task) => {
+  it.each(AI_TASK_NAMES)("%s after a 503: its fallback sends exactly the pre-switch body (mutations: a fallback dropped or changed -> FAILS)", async (task) => {
     const { fetchImpl, raw } = scripted(new Response("{}", { status: 503 }), ok());
     const r = await aiComplete(openGateDb().db, base({ task, fetchImpl }));
-    const want = fallback[task];
-    expect(raw).toEqual(want ? [JSON.stringify(primary[task]), JSON.stringify(want)] : [JSON.stringify(primary[task])]);
-    expect(r).toMatchObject(want ? { ok: true, model: "gpt-4o-mini" } : { ok: false, reason: "provider_error" });
+    expect(raw).toEqual([JSON.stringify(primary[task]), JSON.stringify(fallback[task])]);
+    expect(r).toMatchObject({ ok: true, model: "gpt-4o-mini" });
   });
 });
 
@@ -213,12 +212,12 @@ describe("the web chat task: tools, its ledger row, and no gate", () => {
     const { db, calls } = openGateDb();
     const { fetchImpl } = scripted(ok("hi there", { prompt_tokens: 1000, completion_tokens: 100 }));
     const r = await aiComplete(db, base({ task: "web_chat", fetchImpl }));
-    expect(r).toMatchObject({ ok: true, model: "gpt-4o-mini" });
+    expect(r).toMatchObject({ ok: true, model: "gpt-6-luna" });
     const cost = (r as { usage: { costMicroUsd: number } }).usage.costMicroUsd;
     expect(cost).toBeGreaterThan(0);
     expect(calls.map((c) => c.fn)).toEqual(["ai_ledger_record"]);
     expect(ledgerOf(calls)).toEqual([expect.objectContaining({
-      p_account: "acct1", p_feature: "web_chat", p_model: "gpt-4o-mini", p_in: 1000, p_out: 100, p_cost: cost, p_outcome: "ok",
+      p_account: "acct1", p_feature: "web_chat", p_model: "gpt-6-luna", p_in: 1000, p_out: 100, p_cost: cost, p_outcome: "ok",
     })]);
   });
 
@@ -275,14 +274,24 @@ describe("the web chat task: tools, its ledger row, and no gate", () => {
       messages: [...MESSAGES, { role: "assistant", content: null, toolCalls: [{ id: "t0", name: "capture_lead", arguments: "{}" }] }, { role: "tool", toolCallId: "t0", content: "{\"ok\":true}" }],
     }));
     expect(r).toMatchObject({ ok: true, text: "", toolCalls: [{ id: "t1", name: "capture_lead", arguments: "{\"a\":1}" }] });
-    // The concierge's own body before the move: model, messages, tools, max_tokens, then tool_choice.
+    // The concierge's body on luna: model, messages, tools, the cap and the effort, then tool_choice.
     expect(raw[0]).toBe(JSON.stringify({
-      model: "gpt-4o-mini",
+      model: "gpt-6-luna",
       messages: [...MESSAGES,
         { role: "assistant", content: null, tool_calls: [{ id: "t0", type: "function", function: { name: "capture_lead", arguments: "{}" } }] },
         { role: "tool", tool_call_id: "t0", content: "{\"ok\":true}" }],
-      tools: [TOOL], max_tokens: 500, tool_choice: "none",
+      tools: [TOOL], max_completion_tokens: 500, reasoning_effort: "none", tool_choice: "none",
     }));
+  });
+
+  it("after a 503, the fallback sends the same tools and tool_choice as luna did, under its own cap field (mutation: drop tools or toolChoice from the fallback's attempt -> FAILS)", async () => {
+    const { fetchImpl, bodies } = scripted(new Response("{}", { status: 503 }), ok());
+    const r = await aiComplete(openGateDb().db, base({ task: "web_chat", tools: [TOOL], toolChoice: "none", fetchImpl }));
+    expect(r).toMatchObject({ ok: true, model: "gpt-4o-mini" });
+    expect(bodies.map((b) => [b.model, b.tools, b.tool_choice, b.max_completion_tokens, b.max_tokens, b.reasoning_effort])).toEqual([
+      ["gpt-6-luna", [TOOL], "none", 500, undefined, "none"],
+      ["gpt-4o-mini", [TOOL], "none", undefined, 500, undefined],
+    ]);
   });
 });
 
