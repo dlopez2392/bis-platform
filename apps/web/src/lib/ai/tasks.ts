@@ -16,13 +16,15 @@ import type { CapField, PricedModel, ReasoningEffort } from "./prices";
  * Fallback: tried ONCE, only when the primary's answer was a provider error the provider marks transient (a
  * network failure, HTTP 408, 429 or 5xx), never on a switch, a budget, a missing key, a timeout or a 4xx that
  * says the request was wrong; within what is left of the caller's time limit; its cost goes on the ledger under
- * its own model. The four internal tasks keep their old gpt-4o-mini row as the fallback until the model switch's
- * PR 6 (docs/superpowers/plans/2026-11-26-openai-model-switch.md): it covers a luna outage, never a refused param.
+ * its own model. Every task keeps its old gpt-4o-mini row as the fallback until the model switch's PR 6
+ * (docs/superpowers/plans/2026-11-26-openai-model-switch.md): it covers a luna outage, never a refused param.
+ * The fallback attempt sends the same messages, tools and tool_choice as the primary (gateway.ts, attempt()).
  *
  * What each model accepts is prices.ts's MODEL_RULES, and model-rules.test.ts fails on a row that sends a field
  * its model refuses (gpt-6-luna: max_completion_tokens, never max_tokens; reasoning_effort "none" or "low",
- * never omitted; the model switch's D1, measured 2026-11-26). Every luna row sends "none": all four tasks
- * passed 5 of 5 on it with no reasoning tokens.
+ * never omitted, and only "none" when the body carries tools; the model switch's D1, measured 2026-11-26).
+ * Every luna row sends "none": the four internal tasks passed 5 of 5 on it with no reasoning tokens, and the
+ * web chat's two tool shapes 5 of 5 each (a tool call on the first turn, a reply on the follow-up).
  *
  * `feature` is the ledger's name for the task (ai_ledger.feature): every task's completions and refusals are on the
  * ledger, with their cost, and that cost counts toward the account's month (migration web_chat_ledger admitted
@@ -51,11 +53,13 @@ export type AiTask = (typeof AI_TASK_NAMES)[number];
 
 export const AI_TASKS: Readonly<Record<AiTask, TaskRoute>> = {
   /** The website chat's reply and its capture follow-up (api/concierge/[publicId]/turn). The cap is I2's:
-   *  every reply is replayed into every later turn (concierge/guards.ts). */
+   *  every reply is replayed into every later turn (concierge/guards.ts). Both requests carry the capture tool,
+   *  so luna's effort is "none", the one it accepts with tools (model switch PR 2b). */
   web_chat: {
     feature: "web_chat",
     gated: false,
-    primary: { model: "gpt-4o-mini", params: { maxOutput: { field: "max_tokens", tokens: CONCIERGE_MAX_REPLY_TOKENS } } },
+    primary: { model: "gpt-6-luna", params: { maxOutput: { field: "max_completion_tokens", tokens: CONCIERGE_MAX_REPLY_TOKENS }, reasoningEffort: "none" } },
+    fallback: { model: "gpt-4o-mini", params: { maxOutput: { field: "max_tokens", tokens: CONCIERGE_MAX_REPLY_TOKENS } } },
   },
   /** The staff-facing summary of a call (voice/summary-service.ts). No cap: it has a fact-line fallback. */
   call_summary: {
