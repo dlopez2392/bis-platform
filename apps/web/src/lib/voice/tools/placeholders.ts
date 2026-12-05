@@ -38,6 +38,9 @@ const NAME_STANDINS = new Set([
   "user", "guest", "customer", "cliente", "caller",
   "unknown caller", "no name", "not provided", "sin nombre", "no proporcionado", "no dio su nombre",
   "anonymous", "anonimo",
+  // The website chat's own (corpus on gpt-6-luna, PR #415: "Visitor", events item 22). "Visitor Center LLC" and
+  // "Ana Visitante" are not equal to any of these, so they are never touched.
+  "visitor", "visitante", "website visitor", "visitante del sitio",
 ]);
 /** "Any time" as a best time is a filler, not a time they gave (only ever judged as a best time, and only where
  *  what they said is known and never mentions it: review M-4). */
@@ -50,9 +53,16 @@ const keyOf = (s: string) => norm(s).replace(/[^a-z]/g, "");
 export function isPlaceholderValue(value: string): boolean {
   return GENERIC.has(norm(value));
 }
+/** A name has at least one letter, in any script. One with none ("30481726", her licence number, insurance item
+ *  16 of the same corpus; "956-555-0122") is something else they said, filed in the name's place. It reports as
+ *  "placeholder", reusing the existing reason on purpose: the action is the same (no name; ask for it), and a
+ *  new reason would be new model-facing copy. Empty is NOT judged here: every caller treats empty as missing
+ *  before it asks. */
+const hasNoLetter = (v: string) => v !== "" && !/\p{L}/u.test(v);
+
 export function isPlaceholderName(value: string): boolean {
   const v = norm(value);
-  return GENERIC.has(v) || UNKNOWN.has(v) || NAME_STANDINS.has(v);
+  return GENERIC.has(v) || UNKNOWN.has(v) || NAME_STANDINS.has(v) || hasNoLetter(v);
 }
 /** A whole phone number or email value that is no contact at all. */
 export function isPlaceholderContact(value: string): boolean {
