@@ -286,6 +286,21 @@ describe("billingCardView: pause, lift and reconciliation (G3, G13, G19; M7a PR-
         .replace("{when}", formatMoment(new Date("2026-10-16T01:00:00+00:00"), ZONE)),
     ]);
   });
+
+  it("an invoice_short row says what the FINAL invoice bills against what BIS counted, in both languages, never the generic Stripe-counts line (S8; mutation: route it to the generic line → FAILS)", () => {
+    const rec = reconciliation({ meter: "voice_minutes", verdict: "invoice_short", stripeTotal: 30, bisSettled: 40, bisInFlight: 0, bisHeld: 0, checkedAt: "2026-10-15T20:30:00+00:00" });
+    const when = (locale: "en" | "es") => formatMoment(new Date("2026-10-15T20:30:00+00:00"), ZONE, locale);
+    expect(view(row(), null, { reconciliations: [rec] }).reconciliation).toEqual([
+      m["billing.card.reconcile.invoiceShort"].replace("{meter}", m["billing.card.reconcile.meter.voice_minutes"])
+        .replace("{stripe}", "30").replace("{bis}", "40").replace("{when}", when("en")),
+    ]);
+    expect(view(row(), null, { reconciliations: [rec], locale: "es" }).reconciliation).toEqual([
+      m["billing.card.reconcile.invoiceShort.es"].replace("{meter}", m["billing.card.reconcile.meter.voice_minutes.es"])
+        .replace("{stripe}", "30").replace("{bis}", "40").replace("{when}", when("es")),
+    ]);
+    // Plain words: no verdict code, no vendor term beyond the one the agency already reads on this card.
+    expect(m["billing.card.reconcile.invoiceShort"]).not.toMatch(/invoice_short|verdict|meter event/i);
+  });
 });
 
 // S-10 T6: the client Billing page's own words, read through m[...] directly

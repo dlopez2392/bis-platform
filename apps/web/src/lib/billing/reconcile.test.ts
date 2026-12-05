@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { reconcileNightStart } from "@bis/db";
-import { RECONCILE_SETTLE_MS, closedPeriodWindow, reconcileMeter, reconcileWindow } from "./reconcile";
+import {
+  EXPECTED_INVOICE_GRACE_HOURS, RECONCILE_SETTLE_MS, closedPeriodWindow, invoiceBilledQuantity, invoiceGrace, judgeInvoice,
+  reconcileMeter, reconcileWindow,
+} from "./reconcile";
 
 const iso = (d: Date | undefined) => d?.toISOString();
 
@@ -129,5 +132,69 @@ describe("reconcileMeter with SEVERAL held rows (review item 2: a partial set at
     expect(reconcileMeter(bands, 10)).toBe("held_missing");
     expect(reconcileMeter(bands, 24)).toBe("stripe_over");
     expect(reconcileMeter(bands, 9)).toBe("stripe_under");
+  });
+});
+
+// S8 (docs/superpowers/plans/2026-12-05-billing-late-usage.md, PR 2): the final invoice, not the meter, is the bill.
+describe("invoiceBilledQuantity (the sum of one meter's tier lines on the invoice)", () => {
+  // The probe's voice price: 10 free then 20 over, two tier lines of one price (plan P2/O4), beside the base price
+  // and another meter's lines.
+  const lines = [
+    { priceId: "price_base", meterId: null, quantity: 1 },
+    { priceId: "price_voice", meterId: "mtr_voice", quantity: 10 },
+    { priceId: "price_voice", meterId: "mtr_voice", quantity: 20 },
+    { priceId: "price_sms", meterId: "mtr_sms", quantity: 25 },
+  ];
+
+  it("ten free and twenty over on one meter reads 30; the base price and another meter's lines are ignored (mutation: count only the first tier line → 10, FAILS)", () => {
+    expect(invoiceBilledQuantity(lines, "mtr_voice")).toBe(30);
+    expect(invoiceBilledQuantity(lines, "mtr_sms")).toBe(25);
+  });
+
+  it("a meter with no line on the invoice reads 0, and a null quantity counts as 0 (mutation: NaN from a null → FAILS)", () => {
+    expect(invoiceBilledQuantity(lines, "mtr_chat")).toBe(0);
+    expect(invoiceBilledQuantity([{ priceId: "p", meterId: "mtr_chat", quantity: null }, { priceId: "p", meterId: "mtr_chat", quantity: 3 }], "mtr_chat")).toBe(3);
+  });
+});
+
+describe("judgeInvoice (the invoice against the meter's total and BIS's own settled total)", () => {
+  it("equal quantities match (mutation: flip the comparison so equal is short → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 40, meterTotal: 40, bisTotal: 40 })).toBe("match");
+  });
+
+  it("an invoice below the meter total is invoice_short: the P1 case, meter 40, invoice 30 (mutation: answer match when the invoice is lower → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 30, meterTotal: 40, bisTotal: 40 })).toBe("invoice_short");
+  });
+
+  it("an invoice below what BIS itself settled is short even when the meter agrees with the invoice (mutation: ignore bisTotal → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 30, meterTotal: 30, bisTotal: 40 })).toBe("invoice_short");
+  });
+
+  it("an invoice ABOVE the meter total is ambiguous, never match (mutation: treat above as match → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 45, meterTotal: 40, bisTotal: 40 })).toBe("ambiguous");
+  });
+
+  it("a fraction is never rounded into an answer: ambiguous (mutation: Math.round the quantities → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 40.4, meterTotal: 40, bisTotal: 40 })).toBe("ambiguous");
+    expect(judgeInvoice({ invoiceQty: 40, meterTotal: 39.6, bisTotal: 40 })).toBe("ambiguous");
+  });
+});
+
+describe("invoiceGrace (the hours Stripe actually held the invoice: finalized_at minus created)", () => {
+  it("pins the expected grace at 48 hours, the owner's 2026-12-05 setting (mutation: change it → FAILS)", () => {
+    expect(EXPECTED_INVOICE_GRACE_HOURS).toBe(48);
+  });
+
+  it("48 hours is as expected; Stripe's own 1 hour default is under it (mutation: finalized_at minus the period end → FAILS the next case)", () => {
+    expect(invoiceGrace({ createdSec: 1_000_000, finalizedAtSec: 1_000_000 + 48 * 3600 })).toEqual({ hours: 48, underExpected: false });
+    expect(invoiceGrace({ createdSec: 1_000_000, finalizedAtSec: 1_000_000 + 3600 })).toEqual({ hours: 1, underExpected: true });
+  });
+
+  it("a few seconds short of 48 hours is not a reverted setting (mutation: no slack → FAILS)", () => {
+    expect(invoiceGrace({ createdSec: 1_000_000, finalizedAtSec: 1_000_000 + 48 * 3600 - 30 })?.underExpected).toBe(false);
+  });
+
+  it("no finalized_at reads as unknown, not as zero hours (mutation: null becomes 0 → FAILS)", () => {
+    expect(invoiceGrace({ createdSec: 1_000_000, finalizedAtSec: null })).toBeNull();
   });
 });

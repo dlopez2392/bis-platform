@@ -198,7 +198,7 @@ describe("0099 billing_reconciliations: shape", () => {
     withRollback(async (c) => {
       const s = await seed(c);
       // Positive control: every verdict and meter the app writes is accepted.
-      const verdicts = ["match", "held_at_stripe", "held_missing", "stripe_over", "stripe_under", "ambiguous"];
+      const verdicts = ["match", "held_at_stripe", "held_missing", "stripe_over", "stripe_under", "ambiguous", "invoice_short"];
       const meters = ["voice_minutes", "sms", "ai_chats"];
       for (const [i, verdict] of verdicts.entries()) {
         await c.query(RECON_SQL, recon(s.a, { meter: meters[i % 3]!, verdict, start: `2026-0${i + 1}-01T00:00:00Z`, end: `2026-0${i + 1}-02T00:00:00Z`, stripe: "12.5" }));

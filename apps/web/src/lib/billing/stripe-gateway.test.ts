@@ -44,6 +44,11 @@ type StubOverrides = {
   portalHasMore?: boolean;
   /** billing.meters.listEventSummaries' page (M7a PR-4 meterTotal). */
   summaries?: { aggregated_value: number }[];
+  /** invoices.list's page and listLineItems' page (S8 closedPeriodInvoice). */
+  invoices?: Record<string, unknown>[];
+  invoicesHasMore?: boolean;
+  lineItems?: Record<string, unknown>[];
+  lineItemsHasMore?: boolean;
 };
 
 /** A portal configuration's `features` as Stripe returns them: every
@@ -110,6 +115,10 @@ function stubStripe(overrides: StubOverrides = {}) {
       meterEvents: {
         create: vi.fn(async () => ({ object: "billing.meter_event", identifier: "u_1", livemode: false })),
       },
+    },
+    invoices: {
+      list: vi.fn(async () => ({ object: "list", data: overrides.invoices ?? [], has_more: overrides.invoicesHasMore ?? false })),
+      listLineItems: vi.fn(async () => ({ object: "list", data: overrides.lineItems ?? [], has_more: overrides.lineItemsHasMore ?? false })),
     },
     products: {
       create: vi.fn(async () => ({ id: "prod_new" })),
@@ -858,5 +867,78 @@ describe("FakeGateway's meter totals and transport (M7a PR-4)", () => {
       { op: "listActiveMeters", bounded: true }, { op: "listActiveMeters", bounded: false },
       { op: "meterTotal", bounded: true },
     ]);
+  });
+});
+
+describe("closedPeriodInvoice (S8: the final invoice is the bill; one bounded list, one bounded line read)", () => {
+  const BOUNDED = { maxNetworkRetries: 0, timeout: METER_EVENT_TIMEOUT_MS };
+  const END = 1_790_000_000;
+  const cycle = (over: Record<string, unknown> = {}) => ({
+    id: "in_1", status: "paid", billing_reason: "subscription_cycle", created: END + 5,
+    status_transitions: { finalized_at: END + 5 + 48 * 3600 }, ...over,
+  });
+  // A graduated price is one line per tier; the price is EXPANDED (an object whose recurring.meter names the meter).
+  const line = (priceId: string, meter: string | null, quantity: number | null) => ({
+    quantity, pricing: { type: "price_details", price_details: { price: { id: priceId, recurring: meter ? { meter } : { meter: null } }, product: "prod_1" } },
+  });
+
+  it("lists the subscription's invoices created around the period end, then reads the lines with the price expanded, both bounded (mutation: drop the created window → FAILS; unbounded → FAILS)", async () => {
+    const s = stubStripe({ invoices: [cycle()], lineItems: [line("price_base", null, 1), line("price_voice", "mtr_voice", 10), line("price_voice", "mtr_voice", 20)] });
+    const inv = await stripeGateway(s as unknown as Stripe).closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END });
+    expect(s.invoices.list).toHaveBeenCalledTimes(1);
+    expect(s.invoices.list).toHaveBeenCalledWith(
+      { subscription: "sub_1", created: { gte: END - 3600, lte: END + 86_400 }, limit: 10 }, BOUNDED,
+    );
+    expect(s.invoices.listLineItems).toHaveBeenCalledWith("in_1", { limit: 100, expand: ["data.pricing.price_details.price"] }, BOUNDED);
+    expect(inv).toEqual({
+      id: "in_1", status: "paid", createdSec: END + 5, finalizedAtSec: END + 5 + 48 * 3600,
+      lines: [
+        { priceId: "price_base", meterId: null, quantity: 1 },
+        { priceId: "price_voice", meterId: "mtr_voice", quantity: 10 },
+        { priceId: "price_voice", meterId: "mtr_voice", quantity: 20 },
+      ],
+    });
+  });
+
+  it("a DRAFT is returned with no lines and its lines are never read: a draft's quantities are not the bill (mutation: read the lines of a draft → FAILS)", async () => {
+    const s = stubStripe({ invoices: [cycle({ status: "draft", status_transitions: { finalized_at: null } })] });
+    const inv = await stripeGateway(s as unknown as Stripe).closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END });
+    expect(inv).toMatchObject({ id: "in_1", status: "draft", finalizedAtSec: null, lines: [] });
+    expect(s.invoices.listLineItems).not.toHaveBeenCalled();
+  });
+
+  it("only a subscription_cycle invoice counts: a mid-period update invoice is ignored, and none at all is null (mutation: take the first invoice → FAILS)", async () => {
+    const s = stubStripe({ invoices: [cycle({ id: "in_upd", billing_reason: "subscription_update" })] });
+    expect(await stripeGateway(s as unknown as Stripe).closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END })).toBeNull();
+    expect(s.invoices.listLineItems).not.toHaveBeenCalled();
+    const empty = stubStripe();
+    expect(await stripeGateway(empty as unknown as Stripe).closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END })).toBeNull();
+  });
+
+  it("refuses to guess: two cycle invoices, a truncated list, or a price that came back unexpanded all throw (mutation: take the first of two → FAILS; skip the unexpanded line → FAILS: the check would read a false short)", async () => {
+    const g = (o: Parameters<typeof stubStripe>[0]) => stripeGateway(stubStripe(o) as unknown as Stripe).closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END });
+    await expect(g({ invoices: [cycle(), cycle({ id: "in_2" })] })).rejects.toThrow(/more than one/);
+    await expect(g({ invoices: [cycle()], invoicesHasMore: true })).rejects.toThrow(/more than/);
+    await expect(g({ invoices: [cycle()], lineItemsHasMore: true })).rejects.toThrow(/more than 100 lines/);
+    await expect(g({ invoices: [cycle()], lineItems: [{ quantity: 3, pricing: { type: "price_details", price_details: { price: "price_voice", product: "p" } } }] }))
+      .rejects.toThrow(/not expanded/);
+  });
+
+  it("a line with no price (an invoice item) carries no meter and is kept as such (mutation: throw on it → FAILS)", async () => {
+    const s = stubStripe({ invoices: [cycle()], lineItems: [{ quantity: 1, pricing: null }] });
+    const inv = await stripeGateway(s as unknown as Stripe).closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END });
+    expect(inv?.lines).toEqual([{ priceId: null, meterId: null, quantity: 1 }]);
+  });
+
+  it("FakeGateway takes the same call shape, answers from what a test seeds, and reads bounded (mutation: not bounded → FAILS)", async () => {
+    const f = new FakeGateway();
+    expect(await f.closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END })).toBeNull();
+    const seeded = { id: "in_1", status: "paid", createdSec: END, finalizedAtSec: END + 3600, lines: [] };
+    f.seedClosedInvoice("sub_1", END, seeded);
+    expect(await f.closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END })).toEqual(seeded);
+    expect(await f.closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END + 60 })).toBeNull();
+    expect(f.calls.map((c) => c.op)).toEqual(["closedPeriodInvoice", "closedPeriodInvoice", "closedPeriodInvoice"]);
+    expect(f.calls[0]!.input).toEqual({ subscriptionId: "sub_1", periodEndSec: END });
+    expect(f.transport.every((t) => t.op === "closedPeriodInvoice" && t.bounded)).toBe(true);
   });
 });

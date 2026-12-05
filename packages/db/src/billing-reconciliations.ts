@@ -9,11 +9,12 @@ import type { MeterKey } from "./billing";
  * docs/superpowers/plans/2026-10-26-m7a-pr4-pause-and-reconciliation.md, G14.
  */
 export const RECONCILIATION_VERDICTS = [
-  "match", "held_at_stripe", "held_missing", "stripe_over", "stripe_under", "ambiguous",
+  "match", "held_at_stripe", "held_missing", "stripe_over", "stripe_under", "ambiguous", "invoice_short",
 ] as const;
 export type ReconciliationVerdict = (typeof RECONCILIATION_VERDICTS)[number];
-/** The three a person must look at (G13). */
-export const ALERTING_VERDICTS: readonly ReconciliationVerdict[] = ["stripe_over", "stripe_under", "ambiguous"];
+/** The four a person must look at (G13, and S8's invoice_short: the final
+ *  invoice bills less than Stripe's own meter counted). */
+export const ALERTING_VERDICTS: readonly ReconciliationVerdict[] = ["stripe_over", "stripe_under", "ambiguous", "invoice_short"];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NIGHT_OPENS_MS = 8 * 60 * 60 * 1000;

@@ -80,9 +80,9 @@ const rec = (accountId: string, meter: string, windowStart: string, over: Row = 
 });
 
 describe("the verdicts", () => {
-  it("names the six verdicts 0099's CHECK allows and the three a person must look at (mutation: add held_missing to the alerting set → FAILS)", () => {
-    expect([...RECONCILIATION_VERDICTS]).toEqual(["match", "held_at_stripe", "held_missing", "stripe_over", "stripe_under", "ambiguous"]);
-    expect([...ALERTING_VERDICTS]).toEqual(["stripe_over", "stripe_under", "ambiguous"]);
+  it("names the seven verdicts the CHECK allows (0099's six and the S8 migration's invoice_short) and the four a person must look at (mutation: add held_missing to the alerting set → FAILS; drop invoice_short from it → FAILS)", () => {
+    expect([...RECONCILIATION_VERDICTS]).toEqual(["match", "held_at_stripe", "held_missing", "stripe_over", "stripe_under", "ambiguous", "invoice_short"]);
+    expect([...ALERTING_VERDICTS]).toEqual(["stripe_over", "stripe_under", "ambiguous", "invoice_short"]);
   });
 });
 

@@ -1,4 +1,5 @@
 import type { AccountBilling, Reconciliation, ReconciliationVerdict } from "@bis/db";
+import type { InvoiceLine } from "./stripe-gateway";
 
 /**
  * The nightly comparison's pure parts (M7a PR-4 plan G14, I9). The window a
@@ -83,4 +84,53 @@ export function reconcileMeter(
   if (stripeTotal < lo) return "stripe_under";
   if (stripeTotal > hi + held) return "stripe_over";
   return "ambiguous";
+}
+
+/**
+ * S8 (docs/superpowers/plans/2026-12-05-billing-late-usage.md): a late meter
+ * event lands in Stripe's meter summary and on NO invoice (probe P1), so the
+ * meter total alone can read "match" while the bill is short. The final
+ * invoice is the bill; these are the pure parts of comparing it.
+ */
+
+/** The grace the owner set in Stripe's dashboard on 2026-12-05 (finalization
+ *  delay for subscription-cycle invoices with a metered price). No code sets
+ *  it; the nightly step only checks that the invoices it reads got it. */
+export const EXPECTED_INVOICE_GRACE_HOURS = 48;
+/** An invoice finalized this much under the expected grace still counts as
+ *  having had it (the timer is Stripe's, to the second at best). */
+const GRACE_SLACK_SECONDS = 5 * 60;
+
+/** One meter's billed quantity: the sum of its tier lines (a graduated price
+ *  bills "10 x Tier 1" and "20 x Tier 2" as two lines of one price; plan O4).
+ *  The base price and every other meter's lines carry another meterId. */
+export function invoiceBilledQuantity(lines: readonly InvoiceLine[], meterId: string): number {
+  return lines.filter((l) => l.meterId === meterId).reduce((sum, l) => sum + (l.quantity ?? 0), 0);
+}
+
+/**
+ * The final invoice against the meter's total over the same period and BIS's
+ * own SETTLED total (what MUST be at Stripe). Below either is short: the
+ * client was billed for less than was used. Above the meter total cannot be
+ * explained by a late event, so it is ambiguous, never a match. Exact
+ * integers only, as reconcileMeter: a fraction is never rounded into an answer.
+ */
+export function judgeInvoice(
+  q: { invoiceQty: number; meterTotal: number; bisTotal: number },
+): Extract<ReconciliationVerdict, "match" | "invoice_short" | "ambiguous"> {
+  if (!Number.isInteger(q.invoiceQty) || !Number.isInteger(q.meterTotal)) return "ambiguous";
+  if (q.invoiceQty > q.meterTotal) return "ambiguous";
+  if (q.invoiceQty < q.meterTotal || q.invoiceQty < q.bisTotal) return "invoice_short";
+  return "match";
+}
+
+/** The grace Stripe actually applied to an invoice: `finalized_at - created`
+ *  (NOT the period end: the invoice is created at the period end, and the
+ *  setting is a delay from creation). Null when Stripe gives no finalized_at. */
+export function invoiceGrace(
+  inv: { createdSec: number; finalizedAtSec: number | null },
+): { hours: number; underExpected: boolean } | null {
+  if (inv.finalizedAtSec === null) return null;
+  const seconds = inv.finalizedAtSec - inv.createdSec;
+  return { hours: seconds / 3600, underExpected: seconds < EXPECTED_INVOICE_GRACE_HOURS * 3600 - GRACE_SLACK_SECONDS };
 }
