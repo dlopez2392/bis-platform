@@ -879,8 +879,10 @@ describe("closedPeriodInvoice (S8: the final invoice is the bill; one bounded li
   });
   // A graduated price is one line per tier; the price is EXPANDED (an object whose recurring.meter names the meter).
   const line = (priceId: string, meter: string | null, quantity: number | null) => ({
-    quantity, pricing: { type: "price_details", price_details: { price: { id: priceId, recurring: meter ? { meter } : { meter: null } }, product: "prod_1" } },
+    quantity, period: { start: END - 2_592_000, end: END },
+    pricing: { type: "price_details", price_details: { price: { id: priceId, recurring: meter ? { meter } : { meter: null } }, product: "prod_1" } },
   });
+  const P = { periodStartSec: END - 2_592_000, periodEndSec: END };
 
   it("lists the subscription's invoices created around the period end, then reads the lines with the price expanded, both bounded (mutation: drop the created window → FAILS; unbounded → FAILS)", async () => {
     const s = stubStripe({ invoices: [cycle()], lineItems: [line("price_base", null, 1), line("price_voice", "mtr_voice", 10), line("price_voice", "mtr_voice", 20)] });
@@ -893,9 +895,9 @@ describe("closedPeriodInvoice (S8: the final invoice is the bill; one bounded li
     expect(inv).toEqual({
       id: "in_1", status: "paid", createdSec: END + 5, finalizedAtSec: END + 5 + 48 * 3600,
       lines: [
-        { priceId: "price_base", meterId: null, quantity: 1 },
-        { priceId: "price_voice", meterId: "mtr_voice", quantity: 10 },
-        { priceId: "price_voice", meterId: "mtr_voice", quantity: 20 },
+        { priceId: "price_base", meterId: null, quantity: 1, ...P },
+        { priceId: "price_voice", meterId: "mtr_voice", quantity: 10, ...P },
+        { priceId: "price_voice", meterId: "mtr_voice", quantity: 20, ...P },
       ],
     });
   });
@@ -927,7 +929,7 @@ describe("closedPeriodInvoice (S8: the final invoice is the bill; one bounded li
   it("a line with no price (an invoice item) carries no meter and is kept as such (mutation: throw on it → FAILS)", async () => {
     const s = stubStripe({ invoices: [cycle()], lineItems: [{ quantity: 1, pricing: null }] });
     const inv = await stripeGateway(s as unknown as Stripe).closedPeriodInvoice({ subscriptionId: "sub_1", periodEndSec: END });
-    expect(inv?.lines).toEqual([{ priceId: null, meterId: null, quantity: 1 }]);
+    expect(inv?.lines).toEqual([{ priceId: null, meterId: null, quantity: 1, periodStartSec: null, periodEndSec: null }]);
   });
 
   it("FakeGateway takes the same call shape, answers from what a test seeds, and reads bounded (mutation: not bounded → FAILS)", async () => {

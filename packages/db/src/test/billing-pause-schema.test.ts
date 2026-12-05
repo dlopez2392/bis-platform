@@ -206,6 +206,8 @@ describe("0099 billing_reconciliations: shape", () => {
       const bad = (over: Partial<Recon>) => refused(c, RECON_SQL, recon(s.b, over));
       expect(await bad({ meter: "minutes" })).toMatchObject({ code: "23514", constraint: "billing_reconciliations_meter_check" });
       expect(await bad({ verdict: "mismatch" })).toMatchObject({ code: "23514", constraint: "billing_reconciliations_verdict_check" });
+      // The allowed set is EXACT (S8's migration adds invoice_short and nothing else): a word the app never writes is refused.
+      expect(await bad({ verdict: "invoice_over" })).toMatchObject({ code: "23514", constraint: "billing_reconciliations_verdict_check" });
       expect(await bad({ end: P1.start })).toMatchObject({ code: "23514", constraint: "billing_reconciliations_window_check" });
       expect(await bad({ end: "2026-08-31T00:00:00Z" })).toMatchObject({ code: "23514", constraint: "billing_reconciliations_window_check" });
       expect(await bad({ settled: -1 })).toMatchObject({ code: "23514", constraint: "billing_reconciliations_settled_check" });

@@ -1,6 +1,7 @@
 import {
   ALERTING_VERDICTS, METER_KEYS, PAST_DUE_STATUSES, healPermissions, latestReconciliations, listPauseCandidates,
   listReconcilableAccounts, markUsageReported, mirrorSubscription, readUsageBands, reconcileNightStart, reconciledSince,
+  reconciliationBefore,
   saveReconciliation, type AccountBilling, type MeterKey, type UsageBands,
 } from "@bis/db";
 import { USAGE_REPORT_BUDGET_MS, METER_EVENT_WORST_CASE_MS } from "@/lib/automations/caps";
@@ -9,7 +10,7 @@ import { billingEnforced } from "./enforce";
 import { METERS } from "./stripe-catalog";
 import { meterEventFailureKind, usageIdempotencyKey, type BillingGateway, type ClosedInvoice } from "./stripe-gateway";
 import {
-  EXPECTED_INVOICE_GRACE_HOURS, RECONCILE_SETTLE_MS, closedPeriodWindow, invoiceBilledQuantity, invoiceGrace, judgeInvoice,
+  EXPECTED_INVOICE_GRACE_HOURS, RECONCILE_SETTLE_MS, closedPeriodWindow, invoiceBilledQuantity, invoiceGrace, invoiceUsagePeriod, judgeInvoice,
   reconcileMeter, reconcileWindow, type ReconcileWindow,
 } from "./reconcile";
 
@@ -146,7 +147,15 @@ export async function runBillingNightly(
       if (!row.stripeCustomerId) continue;
       const pairs: { meter: MeterKey; window: ReconcileWindow; closing: boolean }[] = [];
       for (const meter of METER_KEYS) {
-        const closed = closedPeriodWindow(latest.get(`${row.accountId}:${meter}`) ?? null, row);
+        let prior = latest.get(`${row.accountId}:${meter}`) ?? null;
+        // Once the current period has its own row it is the newest, and the row
+        // that says whether the CLOSED period was compared to its end is the one
+        // before it (S8: a closed period waiting on its invoice must not hold the
+        // current period back to stay findable).
+        if (prior && row.currentPeriodStart && Date.parse(prior.windowStart) >= Date.parse(row.currentPeriodStart)) {
+          prior = await reconciliationBefore(ctx.db, row.accountId, meter, row.currentPeriodStart);
+        }
+        const closed = closedPeriodWindow(prior, row);
         if (closed) pairs.push({ meter, window: closed, closing: true });
         const current = reconcileWindow(row, ctx.now);
         if (current && !done.has(`${row.accountId}:${meter}:${current.start.getTime()}`)) {
@@ -169,43 +178,34 @@ export async function runBillingNightly(
       let touched = false;
       // The closed period's cycle invoice, read once per account however many
       // meters closed with it (every meter of an account shares the period end).
-      const invoices = new Map<number, Promise<ClosedInvoice>>();
+      const invoices = new Map<number, Promise<InvoiceOutcome>>();
       const closedInvoice = (endSec: number) => {
         let read = invoices.get(endSec);
         if (!read) {
-          read = readClosedInvoice(ctx, gateway, need, row, endSec);
+          read = readClosedInvoice(ctx, gateway, c, need, row, endSec);
           invoices.set(endSec, read);
         }
         return read;
       };
-      // A meter whose closing comparison failed this tick (anything but the
-      // budget): its current pair waits too. Saving the current period's row
-      // would make it the newest, closedPeriodWindow would return null on the
-      // next tick, and the closed period would never be compared to its end
-      // (plan G14, closed-period retry rule). Pairs are pushed closed-first.
-      const closingFailed = new Set<MeterKey>();
+      // Pairs are pushed closed-first. Nothing about the closed period, its
+      // invoice or its failure holds the current period back: the closed row is
+      // found by reconciliationBefore however many newer rows there are.
       for (const { meter, window, closing } of pairs) {
-        if (!closing && closingFailed.has(meter)) continue;
         const meterId = meterIds.get(METERS[meter].eventName);
         if (!meterId) {
           console.error(`billing nightly: no active Stripe meter for ${meter}`);
           continue;
         }
         try {
-          const outcome = await reconcileOne(ctx, gateway, c, need, row, meter, meterId, window, closing, enforced, closedInvoice);
-          if (outcome === "deferred") {
-            // A draft invoice: this meter's current pair waits too, for the
-            // same reason a failure makes it wait (see closingFailed above).
-            closingFailed.add(meter);
-          } else {
+          // "deferred": the closed period waits for its invoice; nothing was saved.
+          if ((await reconcileOne(ctx, gateway, c, need, row, meter, meterId, window, closing, enforced, closedInvoice)) === "done") {
             touched = true;
           }
         } catch (e) {
           if (e instanceof BudgetSpent) throw e;
           c.reconcileFailed++;
-          if (closing) closingFailed.add(meter);
           console.error(
-            `billing nightly: ${meter} for account ${row.accountId}${closing ? " (closed period; its current period waits for the next tick)" : ""} not reconciled: ${String(e)}`,
+            `billing nightly: ${meter} for account ${row.accountId}${closing ? " (closed period; compared again next tick)" : ""} not reconciled: ${String(e)}`,
           );
         }
       }
@@ -223,47 +223,89 @@ export async function runBillingNightly(
   return c;
 }
 
-/** The closed period's cycle invoice, read once with its grace logged. A
- *  missing one throws (a failure, retried tomorrow), never "billed nothing". */
+/** What the closed period's invoice lets the nightly step do:
+ *  judge: it is final and names its usage period, so compare it with BIS's count of that period;
+ *  wait: not there yet or still a draft, so the closed period is left for a later tick (no row is saved);
+ *  skip: it will not be judged (reason logged), so the period is compared with the meter alone, as before S8. */
+type InvoiceOutcome =
+  | { kind: "judge"; invoice: ClosedInvoice; usage: { startSec: number; endSec: number } }
+  | { kind: "wait" }
+  | { kind: "skip" };
+
+/** How long after the period end a missing cycle invoice is waited for (Stripe
+ *  creates it at the period end; closedPeriodInvoice looks a day past it), and
+ *  a draft (the grace is at most 72 hours, plus slack). Past these the period
+ *  is compared with the meter alone and the invoice is never judged. */
+export const INVOICE_MISSING_WAIT_MS = 24 * 60 * 60 * 1000;
+export const INVOICE_DRAFT_WAIT_MS = 5 * 24 * 60 * 60 * 1000;
+
+/**
+ * The closed period's cycle invoice, read once per account (and re-read on every
+ * tick while it is a draft or missing: one bounded Stripe list call per account
+ * per tick, no lines, until it is final or the wait runs out). It is a CHECK on
+ * the meter comparison and never a gate on it: an invoice that is missing, a
+ * draft, unreadable, or without a metered line is "not judged", logged, and
+ * never keeps the usage comparison or held-row handling from running (S8 review).
+ */
 async function readClosedInvoice(
-  ctx: PassContext, gateway: BillingGateway, need: (worstCases: number) => void, row: AccountBilling, endSec: number,
-): Promise<ClosedInvoice> {
-  if (!row.stripeSubscriptionId) throw new Error("the account has no subscription to read an invoice of");
+  ctx: PassContext, gateway: BillingGateway, c: NightlyCounters, need: (worstCases: number) => void,
+  row: AccountBilling, endSec: number,
+): Promise<InvoiceOutcome> {
+  const who = `account ${row.accountId}`;
+  const sinceEnd = ctx.now.getTime() - endSec * 1000;
+  const skip = (why: string): InvoiceOutcome => {
+    console.error(`billing nightly: the closed period's invoice for ${who} is not judged: ${why}`);
+    return { kind: "skip" };
+  };
+  if (!row.stripeSubscriptionId) return skip("the account has no subscription");
   need(INVOICE_READS);
-  const inv = await gateway.closedPeriodInvoice({ subscriptionId: row.stripeSubscriptionId, periodEndSec: endSec });
-  if (!inv) throw new Error(`no cycle invoice for subscription ${row.stripeSubscriptionId} at the period end yet`);
-  const who = `invoice ${inv.id} (account ${row.accountId})`;
+  let inv: ClosedInvoice | null;
+  try {
+    inv = await gateway.closedPeriodInvoice({ subscriptionId: row.stripeSubscriptionId, periodEndSec: endSec });
+  } catch (e) {
+    c.reconcileFailed++;
+    if (sinceEnd > INVOICE_DRAFT_WAIT_MS) return skip(`it could not be read (${String(e)})`);
+    console.error(`billing nightly: the closed period's invoice for ${who} could not be read; tried again next tick: ${String(e)}`);
+    return { kind: "wait" };
+  }
+  // A client who re-subscribed on a NEW subscription has no cycle invoice at
+  // the old period end on it: Stripe's list is by the CURRENT subscription.
+  if (!inv) return sinceEnd > INVOICE_MISSING_WAIT_MS ? skip("Stripe has no cycle invoice on this subscription at that period end") : { kind: "wait" };
+  const label = `invoice ${inv.id} (${who})`;
   if (inv.status === "draft") {
-    console.log(`billing nightly: ${who} is still a draft; its period is judged on the night it is final`);
-    return inv;
+    if (sinceEnd > INVOICE_DRAFT_WAIT_MS) return skip(`${label} is still a draft after ${INVOICE_DRAFT_WAIT_MS / 86_400_000} days`);
+    console.log(`billing nightly: ${label} is still a draft; its period is judged once it is final`);
+    return { kind: "wait" };
   }
   // The grace Stripe actually applied (finalized_at minus created), so a
   // setting that was reverted shows on the FIRST period, not as a wrong bill.
   const grace = invoiceGrace(inv);
   if (grace === null) {
-    console.error(`billing nightly: ${who} has no finalized_at; its grace is unknown (expected ${EXPECTED_INVOICE_GRACE_HOURS} hours)`);
+    console.error(`billing nightly: ${label} has no finalized_at; its grace is unknown (expected ${EXPECTED_INVOICE_GRACE_HOURS} hours)`);
   } else if (grace.underExpected) {
     console.error(
-      `billing nightly: ${who} was finalized ${grace.hours} hours after it was created, expected ${EXPECTED_INVOICE_GRACE_HOURS}: ` +
+      `billing nightly: ${label} was finalized ${grace.hours} hours after it was created, expected ${EXPECTED_INVOICE_GRACE_HOURS}: ` +
         `check the invoice finalization setting in Stripe`,
     );
   } else {
-    console.log(`billing nightly: ${who} was finalized ${grace.hours} hours after it was created`);
+    console.log(`billing nightly: ${label} was finalized ${grace.hours} hours after it was created`);
   }
-  return inv;
+  const usage = invoiceUsagePeriod(inv.lines);
+  if (!usage) return skip(`${label} has no metered line with a period`);
+  return { kind: "judge", invoice: inv, usage };
 }
 
 async function reconcileOne(
   ctx: PassContext, gateway: BillingGateway, c: NightlyCounters, need: (worstCases: number) => void,
   row: AccountBilling, meter: MeterKey, meterId: string, window: ReconcileWindow, closing: boolean, enforced: boolean,
-  closedInvoice: (endSec: number) => Promise<ClosedInvoice>,
+  closedInvoice: (endSec: number) => Promise<InvoiceOutcome>,
 ): Promise<"done" | "deferred"> {
   const customerId = row.stripeCustomerId!;
-  // A closed period is judged on its FINAL invoice (S8). A draft's lines are
-  // not the bill (fixed at creation, plan P2), so nothing is saved and
-  // closedPeriodWindow returns this window again tomorrow.
-  const invoice = closing ? await closedInvoice(window.end.getTime() / 1000) : null;
-  if (invoice && invoice.status === "draft") return "deferred";
+  // A closed period is judged on its FINAL invoice (S8). While it is a draft
+  // (its lines are fixed at creation, plan P2) or not there yet, nothing is
+  // saved, so the same window is due again next tick.
+  const judged = closing ? await closedInvoice(window.end.getTime() / 1000) : null;
+  if (judged?.kind === "wait") return "deferred";
   const bands: UsageBands = await readUsageBands(ctx.db, {
     accountId: row.accountId, meter, startIso: window.start.toISOString(), endIso: window.end.toISOString(),
     now: ctx.now, settleMs: RECONCILE_SETTLE_MS,
@@ -280,11 +322,21 @@ async function reconcileOne(
   // counted is its own verdict, saved with the INVOICE quantity (the card says
   // what the invoice bills). An agreeing invoice leaves the meter's verdict.
   let savedTotal = stripeTotal;
-  if (invoice) {
-    const invoiceQty = invoiceBilledQuantity(invoice.lines, meterId);
-    const judged = judgeInvoice({ invoiceQty, meterTotal: stripeTotal, bisTotal: bands.settled });
-    if (judged !== "match") verdict = judged;
-    if (judged === "invoice_short") savedTotal = invoiceQty;
+  let savedBands = bands;
+  if (judged?.kind === "judge") {
+    // BIS's count over the invoice's EXACT usage period, in seconds: Stripe
+    // bills an event by its second, the window above is rounded to the minute.
+    const exact = await readUsageBands(ctx.db, {
+      accountId: row.accountId, meter, startIso: new Date(judged.usage.startSec * 1000).toISOString(),
+      endIso: new Date(judged.usage.endSec * 1000).toISOString(), now: ctx.now, settleMs: RECONCILE_SETTLE_MS,
+    });
+    const invoiceQty = invoiceBilledQuantity(judged.invoice.lines, meterId);
+    const result = judgeInvoice({ invoiceQty, bisSettled: exact.settled, bisCeiling: exact.settled + exact.inFlight + exact.held });
+    if (result !== "match") {
+      verdict = result;
+      savedBands = exact;
+    }
+    if (result === "invoice_short") savedTotal = invoiceQty;
   }
   // A closed period is report-only (I9, assumption S8): its invoice is final,
   // so its held rows are neither sent nor stamped; a person decides (runbook).
@@ -323,7 +375,7 @@ async function reconcileOne(
   }
   await saveReconciliation(ctx.db, {
     accountId: row.accountId, meter, windowStart: window.start.toISOString(), windowEnd: window.end.toISOString(),
-    bisSettled: bands.settled, bisInFlight: bands.inFlight, bisHeld: bands.held, stripeTotal: savedTotal,
+    bisSettled: savedBands.settled, bisInFlight: savedBands.inFlight, bisHeld: savedBands.held, stripeTotal: savedTotal,
     verdict, checkedAt: ctx.now.toISOString(),
   });
   c.reconciled++;
@@ -332,7 +384,7 @@ async function reconcileOne(
     const meterNote = savedTotal === stripeTotal ? "" : ` (the invoice; Stripe's meter counts ${stripeTotal})`;
     console.error(
       `billing nightly: ${meter} for account ${row.accountId}${closing ? " (closed period)" : ""} is ${verdict}: ` +
-        `Stripe ${savedTotal}${meterNote}, BIS settled ${bands.settled}, in flight ${bands.inFlight}, held ${bands.held} ` +
+        `Stripe ${savedTotal}${meterNote}, BIS settled ${savedBands.settled}, in flight ${savedBands.inFlight}, held ${savedBands.held} ` +
         `(window ${window.start.toISOString()} to ${window.end.toISOString()})`,
     );
   }

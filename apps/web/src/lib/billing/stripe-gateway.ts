@@ -79,7 +79,11 @@ export type ClosedInvoiceInput = { subscriptionId: string; periodEndSec: number 
 /** One invoice line: the quantity it bills and the METER of its price (null for
  *  the base price or a line with no price). A graduated price is one line per
  *  tier, so a meter's billed quantity is the sum of its lines. */
-export type InvoiceLine = { priceId: string | null; meterId: string | null; quantity: number | null };
+export type InvoiceLine = {
+  priceId: string | null; meterId: string | null; quantity: number | null;
+  /** The usage period the line bills, whole seconds (line.period). */
+  periodStartSec?: number | null; periodEndSec?: number | null;
+};
 /** `status` is Stripe's (draft, open, paid, uncollectible, void). A draft is
  *  NOT the bill: its metered quantities are fixed at creation and recomputed
  *  at finalization (plan P2). */
@@ -187,14 +191,14 @@ const MAX_TIMESTAMP_SECONDS = 100_000_000_000;
  */
 export const METER_EVENT_TIMEOUT_MS = 10_000;
 
-/** The nightly step's per-request transport (M7a PR-4 plan I2): one
- *  attempt, the meter event's socket timeout, so each call's worst case is
- *  METER_EVENT_WORST_CASE_MS (caps.ts) like a meter event's. The webhook
- *  and the Plans page keep the client's defaults. */
 /** closedPeriodInvoice's created-window around the period end: an hour before
  *  (the nightly window is ceiled to the minute) to a day after. */
 const CLOSED_INVOICE_LEAD_S = 3600;
 const CLOSED_INVOICE_LAG_S = 24 * 3600;
+/** The nightly step's per-request transport (M7a PR-4 plan I2): one
+ *  attempt, the meter event's socket timeout, so each call's worst case is
+ *  METER_EVENT_WORST_CASE_MS (caps.ts) like a meter event's. The webhook
+ *  and the Plans page keep the client's defaults. */
 const BOUNDED: Stripe.RequestOptions = { maxNetworkRetries: 0, timeout: METER_EVENT_TIMEOUT_MS };
 
 /**
@@ -534,10 +538,11 @@ export function stripeGateway(stripe: Stripe): BillingGateway {
         ...head,
         lines: lines.data.map((l): InvoiceLine => {
           const price = l.pricing?.price_details?.price;
-          if (price === undefined) return { priceId: null, meterId: null, quantity: l.quantity };
+          const period = { periodStartSec: l.period?.start ?? null, periodEndSec: l.period?.end ?? null };
+          if (price === undefined) return { priceId: null, meterId: null, quantity: l.quantity, ...period };
           // A bare id means the expand did not apply: say so rather than read a false short.
           if (typeof price === "string") throw new Error(`closedPeriodInvoice: price ${price} on invoice ${inv.id} was not expanded`);
-          return { priceId: price.id, meterId: price.recurring?.meter ?? null, quantity: l.quantity };
+          return { priceId: price.id, meterId: price.recurring?.meter ?? null, quantity: l.quantity, ...period };
         }),
       };
     },

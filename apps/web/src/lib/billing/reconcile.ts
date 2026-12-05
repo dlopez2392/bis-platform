@@ -108,19 +108,38 @@ export function invoiceBilledQuantity(lines: readonly InvoiceLine[], meterId: st
   return lines.filter((l) => l.meterId === meterId).reduce((sum, l) => sum + (l.quantity ?? 0), 0);
 }
 
+/** The exact usage period an invoice bills, in seconds: the earliest start and
+ *  latest end of its METERED lines (the base price's line covers the NEXT period
+ *  and is ignored). Stripe bills an event by its second, not by the minute the
+ *  nightly window is rounded to, so BIS counts over THIS period, not the window.
+ *  Null when no metered line carries a period: nothing to judge. */
+export function invoiceUsagePeriod(lines: readonly InvoiceLine[]): { startSec: number; endSec: number } | null {
+  let start: number | null = null;
+  let end: number | null = null;
+  for (const l of lines) {
+    if (l.meterId === null || l.periodStartSec == null || l.periodEndSec == null) continue;
+    start = start === null ? l.periodStartSec : Math.min(start, l.periodStartSec);
+    end = end === null ? l.periodEndSec : Math.max(end, l.periodEndSec);
+  }
+  return start === null || end === null ? null : { startSec: start, endSec: end };
+}
+
 /**
- * The final invoice against the meter's total over the same period and BIS's
- * own SETTLED total (what MUST be at Stripe). Below either is short: the
- * client was billed for less than was used. Above the meter total cannot be
- * explained by a late event, so it is ambiguous, never a match. Exact
- * integers only, as reconcileMeter: a fraction is never rounded into an answer.
+ * The final invoice against BIS's own count of the SAME exact period. Below
+ * what BIS settled (usage that MUST be at Stripe) is short: the client was billed
+ * for less than was used. Above everything BIS recorded (settled, in flight and
+ * held) is ambiguous. In between it matches, and the meter's own verdict stands.
+ * The meter's total is deliberately NOT an input: a meter that counts MORE than
+ * BIS with an invoice equal to BIS is Stripe over-counting (stripe_over), and
+ * calling that short would send a person to bill the client twice. Exact
+ * integers only, as reconcileMeter.
  */
 export function judgeInvoice(
-  q: { invoiceQty: number; meterTotal: number; bisTotal: number },
+  q: { invoiceQty: number; bisSettled: number; bisCeiling: number },
 ): Extract<ReconciliationVerdict, "match" | "invoice_short" | "ambiguous"> {
-  if (!Number.isInteger(q.invoiceQty) || !Number.isInteger(q.meterTotal)) return "ambiguous";
-  if (q.invoiceQty > q.meterTotal) return "ambiguous";
-  if (q.invoiceQty < q.meterTotal || q.invoiceQty < q.bisTotal) return "invoice_short";
+  if (!Number.isInteger(q.invoiceQty)) return "ambiguous";
+  if (q.invoiceQty < q.bisSettled) return "invoice_short";
+  if (q.invoiceQty > q.bisCeiling) return "ambiguous";
   return "match";
 }
 

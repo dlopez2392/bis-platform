@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { reconcileNightStart } from "@bis/db";
 import {
-  EXPECTED_INVOICE_GRACE_HOURS, RECONCILE_SETTLE_MS, closedPeriodWindow, invoiceBilledQuantity, invoiceGrace, judgeInvoice,
+  EXPECTED_INVOICE_GRACE_HOURS, RECONCILE_SETTLE_MS, closedPeriodWindow, invoiceBilledQuantity, invoiceGrace, invoiceUsagePeriod, judgeInvoice,
   reconcileMeter, reconcileWindow,
 } from "./reconcile";
 
@@ -157,26 +157,47 @@ describe("invoiceBilledQuantity (the sum of one meter's tier lines on the invoic
   });
 });
 
-describe("judgeInvoice (the invoice against the meter's total and BIS's own settled total)", () => {
-  it("equal quantities match (mutation: flip the comparison so equal is short → FAILS)", () => {
-    expect(judgeInvoice({ invoiceQty: 40, meterTotal: 40, bisTotal: 40 })).toBe("match");
+describe("judgeInvoice (the invoice against BIS's own count over the invoice's exact period)", () => {
+  const bis = (settled: number, inFlight = 0, held = 0) => ({ bisSettled: settled, bisCeiling: settled + inFlight + held });
+
+  it("an invoice that bills what BIS settled matches (mutation: flip the comparison so equal is short → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 40, ...bis(40) })).toBe("match");
   });
 
-  it("an invoice below the meter total is invoice_short: the P1 case, meter 40, invoice 30 (mutation: answer match when the invoice is lower → FAILS)", () => {
-    expect(judgeInvoice({ invoiceQty: 30, meterTotal: 40, bisTotal: 40 })).toBe("invoice_short");
+  it("an invoice below what BIS settled is invoice_short: the P1 case, BIS 40, invoice 30 (mutation: answer match when the invoice is lower → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 30, ...bis(40) })).toBe("invoice_short");
   });
 
-  it("an invoice below what BIS itself settled is short even when the meter agrees with the invoice (mutation: ignore bisTotal → FAILS)", () => {
-    expect(judgeInvoice({ invoiceQty: 30, meterTotal: 30, bisTotal: 40 })).toBe("invoice_short");
+  it("an invoice at BIS's own count is NEVER short, whatever the meter counts: a Stripe over-count (meter 40, BIS 30, invoice 30) is the meter's verdict, not a short bill (mutation: compare with a meter total, not BIS's → FAILS)", () => {
+    // The meter total is not an input at all: the judge cannot call this short.
+    expect(judgeInvoice({ invoiceQty: 30, ...bis(30) })).toBe("match");
   });
 
-  it("an invoice ABOVE the meter total is ambiguous, never match (mutation: treat above as match → FAILS)", () => {
-    expect(judgeInvoice({ invoiceQty: 45, meterTotal: 40, bisTotal: 40 })).toBe("ambiguous");
+  it("an invoice above everything BIS recorded (settled, in flight and held) is ambiguous; inside that range it matches (mutation: drop the ceiling → FAILS; ceiling without held → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 45, ...bis(40) })).toBe("ambiguous");
+    expect(judgeInvoice({ invoiceQty: 41, ...bis(40, 1) })).toBe("match");
+    expect(judgeInvoice({ invoiceQty: 41, ...bis(40, 2) })).toBe("match");   // above settled, below the ceiling: in flight may be there
+    expect(judgeInvoice({ invoiceQty: 43, ...bis(40, 1, 2) })).toBe("match");
+    expect(judgeInvoice({ invoiceQty: 44, ...bis(40, 1, 2) })).toBe("ambiguous");
   });
 
-  it("a fraction is never rounded into an answer: ambiguous (mutation: Math.round the quantities → FAILS)", () => {
-    expect(judgeInvoice({ invoiceQty: 40.4, meterTotal: 40, bisTotal: 40 })).toBe("ambiguous");
-    expect(judgeInvoice({ invoiceQty: 40, meterTotal: 39.6, bisTotal: 40 })).toBe("ambiguous");
+  it("a fraction is never rounded into an answer: ambiguous (mutation: Math.round the quantity → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 39.6, ...bis(40) })).toBe("ambiguous");
+  });
+});
+
+describe("invoiceUsagePeriod (the exact seconds the metered lines bill)", () => {
+  const L = (meterId: string | null, s: number, e: number) => ({ priceId: "p", meterId, quantity: 1, periodStartSec: s, periodEndSec: e });
+
+  it("is the earliest start and latest end of the METERED lines; the base price's next-period line is ignored (mutation: include the base line → FAILS)", () => {
+    expect(invoiceUsagePeriod([L(null, 2000, 3000), L("mtr_a", 1000, 2000), L("mtr_b", 1000, 2000), L("mtr_a", 1500, 1999)]))
+      .toEqual({ startSec: 1000, endSec: 2000 });
+  });
+
+  it("no metered line (or none with a period) is null: nothing to judge (mutation: return 0..0 → FAILS)", () => {
+    expect(invoiceUsagePeriod([L(null, 1, 2)])).toBeNull();
+    expect(invoiceUsagePeriod([])).toBeNull();
+    expect(invoiceUsagePeriod([{ priceId: "p", meterId: "m", quantity: 1, periodStartSec: null, periodEndSec: null }])).toBeNull();
   });
 });
 

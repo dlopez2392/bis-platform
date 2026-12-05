@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  saveReconciliation, listReconciliations, latestReconciliations, reconciledSince, reconcileNightStart,
+  saveReconciliation, listReconciliations, latestReconciliations, reconciliationBefore, reconciledSince, reconcileNightStart,
   RECONCILIATION_VERDICTS, ALERTING_VERDICTS, RECONCILE_LOOKBACK_MS,
   type ReconciliationWrite,
 } from "./billing-reconciliations";
@@ -166,6 +166,23 @@ describe("listReconciliations and latestReconciliations", () => {
       prev = ids.join();
     }
     expect(groups).toEqual([50, 50, 20]);
+  });
+});
+
+describe("reconciliationBefore (S8: the closed period's row, found past the current period's newer one)", () => {
+  it("returns the newest row of that account and meter STARTING before the instant, skipping a newer one, and null when none (mutation: drop the account or meter filter → FAILS; lte for lt → FAILS; ascending → FAILS)", async () => {
+    const { db } = tableFake([
+      rec(A, "sms", "2026-10-20T00:00:00+00:00"),                       // the current period: starts AT the instant, not before
+      rec(A, "sms", "2026-09-20T00:00:00+00:00", { bis_settled: "7" }), // the closed period: the answer
+      rec(A, "sms", "2026-08-20T00:00:00+00:00"),                       // older
+      rec(A, "voice_minutes", "2026-09-25T00:00:00+00:00"),             // another meter
+      rec(B, "sms", "2026-09-25T00:00:00+00:00"),                       // another account
+    ]);
+    const got = await reconciliationBefore(db, A, "sms", "2026-10-20T00:00:00.000Z");
+    expect(got?.windowStart).toBe("2026-09-20T00:00:00+00:00");
+    expect(got?.bisSettled).toBe(7);
+    expect(await reconciliationBefore(db, A, "ai_chats", "2026-10-20T00:00:00.000Z")).toBeNull();
+    expect(await reconciliationBefore(db, A, "sms", "2026-08-20T00:00:00.000Z")).toBeNull();
   });
 });
 
