@@ -77,6 +77,48 @@ describe("isPlaceholderName: a stand-in instead of a name", () => {
   it.each([...NAME_KEEP, ...NAME_KEEP_MULTIWORD])("keeps %j", (v) => { expect(isPlaceholderName(v)).toBe(false); });
 });
 
+// The web-chat corpus on gpt-6-luna (PR #415): "Visitor" (events item 22, run 3) and her licence number
+// "30481726" (insurance item 16, run 1) were filed as names. Each row below fails by name when its pattern goes.
+describe("isPlaceholderName: a website visitor stand-in is no name", () => {
+  it.each([
+    ["visitor", "Visitor"], ["visitor", "VISITOR."], ["visitor", "\"visitor\""],
+    ["visitante", "Visitante"], ["visitante", "(visitante)"],
+    ["website visitor", "Website visitor"], ["website visitor", "'Website Visitor.'"],
+    ["visitante del sitio", "Visitante del sitio"], ["visitante del sitio", "«VISITANTE DEL SITIO»"],
+  ])("strips the %s stand-in written %j", (_stand, v) => { expect(isPlaceholderName(v)).toBe(true); });
+  it.each(["Visitor Center LLC", "Ana Visitante", "Visitante Ortiz", "Website Visitor Analytics Inc"])(
+    "keeps %j (contains the word, is not it, whole)", (v) => { expect(isPlaceholderName(v)).toBe(false); });
+  it("the website chat files no lead named \"Visitor\"", () => {
+    const lead = { fullName: "Visitor", email: "v@example.com", phone: "", need: "Event: boda." };
+    expect(sanitizeWebLead(lead, ["v@example.com"]).lead).toBeNull();
+  });
+});
+
+describe("isPlaceholderName: a value with no letter at all is no name", () => {
+  it.each(["30481726", "956-555-0122", "(956) 555-0122", "+1 956 555 0122", "---", "#1", "12345."])(
+    "strips %j", (v) => { expect(isPlaceholderName(v)).toBe(true); });
+  it.each(["Jose 2nd", "Juan 3", "Ana", "Ñ", "李", "O'Brien-Smith"])(
+    "keeps %j (has a letter)", (v) => { expect(isPlaceholderName(v)).toBe(false); });
+  it("keeps the empty value out of it: callers judge empty as missing, not as a placeholder", () => {
+    expect(isPlaceholderName("")).toBe(false);
+    expect(isPlaceholderName("   ")).toBe(false);
+  });
+  it("the website chat files no lead named by a licence number: the 'unusable' path, with the note", () => {
+    const lead = { fullName: "30481726", email: "ana@example.com", phone: "", need: "Quote: auto." };
+    expect(sanitizeWebLead(lead, ["my licence is 30481726", "ana@example.com"]))
+      .toEqual({ lead: null, dropped: [{ field: "fullName", value: "30481726", why: "placeholder" }] });
+  });
+  it("the phone capture_lead treats a phone-shaped name as missing", () => {
+    const r = capturePhoneLead({ fullName: "956-555-0122", need: "roof quote" }, null);
+    expect(r.result).toMatchObject({ ok: false, missing: ["fullName"] });
+    expect(r.fields.fullName).toBeUndefined();
+  });
+  it("book_appointment's name: digits only is no name", () => {
+    expect(bookingName("30481726")).toEqual({ name: "", dropped: [{ field: "name", value: "30481726", why: "placeholder" }] });
+    expect(bookingName("Juan 3")).toEqual({ name: "Juan 3", dropped: [] });
+  });
+});
+
 describe("isFillerBestTime: 'any time' ONLY as a filler best time", () => {
   it.each(BEST_TIME_FILLER)("strips %j", (v) => { expect(isFillerBestTime(v)).toBe(true); });
   it.each(BEST_TIME_KEEP)("keeps %j", (v) => { expect(isFillerBestTime(v)).toBe(false); });
