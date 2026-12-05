@@ -487,12 +487,14 @@ only protection.
 The tripwire (switch off only) is the Work page's banner: "Usage for N
 client(s) hasn't reached Stripe in over a day …". The usage report logs the
 account ids: `usage report: usage unreported for over 24 hours on N billed
-account(s): <ids>`. **While that banner shows, with the switch off:** before
-each affected client's Stripe invoice finalises, open the upcoming invoice by
-hand. Compare its usage quantities with the client's Billing card for the same
-period. If Stripe's number is higher, the difference was counted twice, so
-correct the invoice in Stripe before it finalises **(how Stripe lets a draft
-invoice be corrected was not re-read)**.
+account(s): <ids>`. **While that banner shows, with the switch off:** once
+each affected client's invoice for the period is FINAL (never judge a draft:
+its lines are not the bill, 9.10), compare its usage quantities with the
+client's Billing card for the same period. The nightly invoice check (9.10)
+does this comparison too and raises `invoice_short` when the invoice is lower.
+If Stripe's number is higher, the difference was counted twice: credit it to
+the client in Stripe **(how Stripe credits a finalized invoice was not
+re-read)**.
 
 A separate line, `usage report: N unreported usage row(s) of billed accounts
 are older than Stripe accepts (34 days); they will never be billed`, is lost
@@ -802,7 +804,8 @@ with a row Stripe already reports; it does not make Stripe report anything.
    queue's "Payment failed:" line already shows these accounts today.
 2. **Run the TEST-mode probe below (9.13) once**, in TEST mode, before
    trusting day counts and invoice timing against a real client. Done
-   2026-11-26; read 9.13's open item before step 4.
+   2026-11-26. 9.13's open item (usage that misses the invoice) is answered by
+   9.10: the 48-hour grace and the nightly invoice check.
 3. **Check every billed account's plan features and transfer numbers BEFORE
    step 4.** The moment the switch goes on, a plan with `voice_receptionist:
    false` sends that account's calls to its OWN transfer number at once (not
@@ -968,7 +971,7 @@ order by checked_at desc;
 | `match` | Stripe's total is inside what BIS settled (plus what is still in flight). | Nothing. |
 | `held_at_stripe` | BIS had held this usage past 20 hours, but Stripe's total already counts it. | Nothing — the nightly step stamps it `reported_at` itself. |
 | `held_missing` | BIS had held this usage past 20 hours, and Stripe's total does NOT count it. | Nothing — the nightly step sends it with the ORIGINAL identifier (so a later "duplicate" answer still only stamps it, never double-counts) and stamps it. |
-| `stripe_over` | Stripe's total is HIGHER than everything BIS can account for, held rows included. | Check the account's draft invoice BEFORE it finalises (S8, 9.10) and credit the difference if it is real. |
+| `stripe_over` | Stripe's total is HIGHER than everything BIS can account for, held rows included. | Once the period's invoice is final, compare it with the account's Billing card (9.10; a draft's lines are not the bill) and credit the difference if it is real. |
 | `stripe_under` | Stripe's total is LOWER than BIS settled alone. Stripe dropped an event it accepted (assumption A12: a 200 from `meterEvents.create` means RECEIVED, not that it will bill). | A manual invoice item for the difference, or accept the loss — an owner decision, not automatic. |
 | `invoice_short` | A closed period's FINAL invoice bills LESS than BIS itself settled for that period (the P1 case: a late meter event that is in Stripe's meter total and on no invoice). The row's `stripe_total` is what the invoice bills. | Bill the shortfall (9.10). Only when the invoice is below BIS's own count: an invoice equal to BIS's count with a HIGHER meter total is `stripe_over`, Stripe over-counting, and billing it would charge the client twice. |
 | `ambiguous` | The held and non-held ranges overlap, or Stripe's total is a non-integer, or it falls strictly between the two ranges; or, on a closed period, the invoice bills MORE than everything BIS recorded. | Compare `usage_events` for the account, meter and window against Stripe's own `listEventSummaries` for the same window, by hand. |
