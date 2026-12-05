@@ -1,13 +1,14 @@
 import type { SubscriptionSnapshot } from "@bis/db";
 import {
   priceCreateParams, meterEventParams, checkoutSessionParams, PORTAL_VERSION, portalFeatureFlags,
-  type BillingGateway, type MeterEventInput, type MeterTotalInput, type PriceSpec, type ReadTransport, type StripeMeter,
+  type BillingGateway, type ClosedInvoice, type ClosedInvoiceInput, type MeterEventInput, type MeterTotalInput, type PriceSpec, type ReadTransport, type StripeMeter,
   type CheckoutInput, type CheckoutSession, type CheckoutStatus, type SubscriptionPriceChange,
   type PortalSessionInput, type PortalConfiguration,
 } from "./stripe-gateway";
 
 export type GatewayOp =
   | "listActiveMeters" | "createMeter" | "createProduct" | "renameProduct" | "createPrice" | "reportMeterEvent" | "meterTotal"
+  | "closedPeriodInvoice"
   | "createCustomer" | "updateCustomerEmail" | "createCheckoutSession" | "getCheckoutSessionStatus" | "expireCheckoutSession"
   | "retrieveSubscription" | "updateSubscriptionPrices" | "listPortalConfigurations" | "createPortalConfiguration"
   | "createPortalSession";
@@ -120,6 +121,20 @@ export class FakeGateway implements BillingGateway {
         && e.timestampSeconds >= input.startSeconds && e.timestampSeconds < input.endSeconds)
       .reduce((sum, e) => sum + e.value, 0);
     return counted + (this.seededTotals.get(`${input.meterId}:${input.customerId}`) ?? 0);
+  }
+
+  private readonly closedInvoices = new Map<string, ClosedInvoice>();
+
+  /** The cycle invoice Stripe would hold for this subscription's period ending at `periodEndSec`. */
+  seedClosedInvoice(subscriptionId: string, periodEndSec: number, invoice: ClosedInvoice): void {
+    this.closedInvoices.set(`${subscriptionId}:${periodEndSec}`, invoice);
+  }
+
+  /** What was seeded for exactly this subscription and period end, else null (Stripe has none yet). Always bounded. */
+  async closedPeriodInvoice(input: ClosedInvoiceInput): Promise<ClosedInvoice | null> {
+    this.transport.push({ op: "closedPeriodInvoice", bounded: true });
+    this.step("closedPeriodInvoice", input);
+    return this.closedInvoices.get(`${input.subscriptionId}:${input.periodEndSec}`) ?? null;
   }
 
   async createMeter(input: { eventName: string; displayName: string }, key: string): Promise<StripeMeter> {

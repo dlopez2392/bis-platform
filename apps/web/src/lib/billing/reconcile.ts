@@ -1,4 +1,5 @@
 import type { AccountBilling, Reconciliation, ReconciliationVerdict } from "@bis/db";
+import type { InvoiceLine } from "./stripe-gateway";
 
 /**
  * The nightly comparison's pure parts (M7a PR-4 plan G14, I9). The window a
@@ -83,4 +84,72 @@ export function reconcileMeter(
   if (stripeTotal < lo) return "stripe_under";
   if (stripeTotal > hi + held) return "stripe_over";
   return "ambiguous";
+}
+
+/**
+ * S8 (docs/superpowers/plans/2026-12-05-billing-late-usage.md): a late meter
+ * event lands in Stripe's meter summary and on NO invoice (probe P1), so the
+ * meter total alone can read "match" while the bill is short. The final
+ * invoice is the bill; these are the pure parts of comparing it.
+ */
+
+/** The grace the owner set in Stripe's dashboard on 2026-12-05 (finalization
+ *  delay for subscription-cycle invoices with a metered price). No code sets
+ *  it; the nightly step only checks that the invoices it reads got it. */
+export const EXPECTED_INVOICE_GRACE_HOURS = 48;
+/** An invoice finalized this much under the expected grace still counts as
+ *  having had it (the timer is Stripe's, to the second at best). */
+const GRACE_SLACK_SECONDS = 5 * 60;
+
+/** One meter's billed quantity: the sum of its tier lines (a graduated price
+ *  bills "10 x Tier 1" and "20 x Tier 2" as two lines of one price; plan O4).
+ *  The base price and every other meter's lines carry another meterId. */
+export function invoiceBilledQuantity(lines: readonly InvoiceLine[], meterId: string): number {
+  return lines.filter((l) => l.meterId === meterId).reduce((sum, l) => sum + (l.quantity ?? 0), 0);
+}
+
+/** The exact usage period an invoice bills, in seconds: the earliest start and
+ *  latest end of its METERED lines (the base price's line covers the NEXT period
+ *  and is ignored). Stripe bills an event by its second, not by the minute the
+ *  nightly window is rounded to, so BIS counts over THIS period, not the window.
+ *  Null when no metered line carries a period: nothing to judge. */
+export function invoiceUsagePeriod(lines: readonly InvoiceLine[]): { startSec: number; endSec: number } | null {
+  let start: number | null = null;
+  let end: number | null = null;
+  for (const l of lines) {
+    if (l.meterId === null || l.periodStartSec == null || l.periodEndSec == null) continue;
+    start = start === null ? l.periodStartSec : Math.min(start, l.periodStartSec);
+    end = end === null ? l.periodEndSec : Math.max(end, l.periodEndSec);
+  }
+  return start === null || end === null ? null : { startSec: start, endSec: end };
+}
+
+/**
+ * The final invoice against BIS's own count of the SAME exact period. Below
+ * what BIS settled (usage that MUST be at Stripe) is short: the client was billed
+ * for less than was used. Above everything BIS recorded (settled, in flight and
+ * held) is ambiguous. In between it matches, and the meter's own verdict stands.
+ * The meter's total is deliberately NOT an input: a meter that counts MORE than
+ * BIS with an invoice equal to BIS is Stripe over-counting (stripe_over), and
+ * calling that short would send a person to bill the client twice. Exact
+ * integers only, as reconcileMeter.
+ */
+export function judgeInvoice(
+  q: { invoiceQty: number; bisSettled: number; bisCeiling: number },
+): Extract<ReconciliationVerdict, "match" | "invoice_short" | "ambiguous"> {
+  if (!Number.isInteger(q.invoiceQty)) return "ambiguous";
+  if (q.invoiceQty < q.bisSettled) return "invoice_short";
+  if (q.invoiceQty > q.bisCeiling) return "ambiguous";
+  return "match";
+}
+
+/** The grace Stripe actually applied to an invoice: `finalized_at - created`
+ *  (NOT the period end: the invoice is created at the period end, and the
+ *  setting is a delay from creation). Null when Stripe gives no finalized_at. */
+export function invoiceGrace(
+  inv: { createdSec: number; finalizedAtSec: number | null },
+): { hours: number; underExpected: boolean } | null {
+  if (inv.finalizedAtSec === null) return null;
+  const seconds = inv.finalizedAtSec - inv.createdSec;
+  return { hours: seconds / 3600, underExpected: seconds < EXPECTED_INVOICE_GRACE_HOURS * 3600 - GRACE_SLACK_SECONDS };
 }

@@ -5470,8 +5470,13 @@ export const m = {
   "billing.card.reconcile.title.es": "El uso no coincide con Stripe",
   "billing.card.reconcile.line": "{meter}: Stripe counts {stripe}, BIS counts {bis}. Checked {when}.",
   "billing.card.reconcile.line.es": "{meter}: Stripe cuenta {stripe}, BIS cuenta {bis}. Revisado el {when}.",
-  "billing.card.reconcile.help": "Check this client's invoice in Stripe before it's finalized. The billing runbook says how.",
-  "billing.card.reconcile.help.es": "Revise la factura de este cliente en Stripe antes de que se cierre. La guía de facturación explica cómo.",
+  // S8: a closed period's FINAL invoice bills less than Stripe's own meter counted (a late meter event lands in the
+  // meter and on no invoice). {stripe} is what the invoice bills; the generic line above would call it Stripe's count.
+  "billing.card.reconcile.invoiceShort": "{meter}: the final invoice bills {stripe}, but BIS counted {bis}. The client was billed for less than they used. Checked {when}.",
+  "billing.card.reconcile.invoiceShort.es": "{meter}: la factura final cobra {stripe}, pero BIS contó {bis}. Al cliente se le cobró menos de lo que usó. Revisado el {when}.",
+  // No "before it's finalized": an invoice_short row is about an invoice that is already final.
+  "billing.card.reconcile.help": "Check this client's invoice in Stripe. The billing runbook says how.",
+  "billing.card.reconcile.help.es": "Revise la factura de este cliente en Stripe. La guía de facturación explica cómo.",
   "billing.card.reconcile.meter.voice_minutes": "Call minutes",
   "billing.card.reconcile.meter.voice_minutes.es": "Minutos de llamadas",
   "billing.card.reconcile.meter.sms": "Texts",

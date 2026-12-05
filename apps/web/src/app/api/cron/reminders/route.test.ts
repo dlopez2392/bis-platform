@@ -222,9 +222,9 @@ vi.mock("@bis/db", async () => {
   listDueJobHolds: async () => [],
   pauseBilling: async () => { throw new Error("route.test: no account is billed"); },
   clearBillingPause: async () => { throw new Error("route.test: no account is billed"); },
-  // M7a PR-4 Task 8: the usage report's hold and nightly step. Reached only past a billed account AND with
-  // BILLING_ENFORCE on, neither of which this suite has, so the reads and writers THROW (this file's
-  // convention) and the constants are the real ones.
+  // M7a PR-4 Task 8 and S8: the usage report's hold and nightly step. The step runs with BILLING_ENFORCE on OR off
+  // (S8: its comparison and invoice check do not wait for the switch), but only past a billed account, and this
+  // suite has none, so the reads and writers THROW (this file's convention) and the constants are the real ones.
   USAGE_HOLD_AFTER_MS: actual.USAGE_HOLD_AFTER_MS,
   PAST_DUE_STATUSES: actual.PAST_DUE_STATUSES,
   ALERTING_VERDICTS: actual.ALERTING_VERDICTS,
@@ -232,6 +232,7 @@ vi.mock("@bis/db", async () => {
   listReconcilableAccounts: async () => { throw new Error("route.test: no account is billed"); },
   reconciledSince: async () => { throw new Error("route.test: no account is billed"); },
   latestReconciliations: async () => { throw new Error("route.test: no account is billed"); },
+  reconciliationBefore: async () => { throw new Error("route.test: no account is billed"); },
   readUsageBands: async () => { throw new Error("route.test: no account is billed"); },
   saveReconciliation: async () => { throw new Error("route.test: no account is billed"); },
   healPermissions: async () => { throw new Error("route.test: no account is billed"); },

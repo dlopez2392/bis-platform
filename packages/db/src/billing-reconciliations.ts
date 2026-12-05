@@ -9,11 +9,12 @@ import type { MeterKey } from "./billing";
  * docs/superpowers/plans/2026-10-26-m7a-pr4-pause-and-reconciliation.md, G14.
  */
 export const RECONCILIATION_VERDICTS = [
-  "match", "held_at_stripe", "held_missing", "stripe_over", "stripe_under", "ambiguous",
+  "match", "held_at_stripe", "held_missing", "stripe_over", "stripe_under", "ambiguous", "invoice_short",
 ] as const;
 export type ReconciliationVerdict = (typeof RECONCILIATION_VERDICTS)[number];
-/** The three a person must look at (G13). */
-export const ALERTING_VERDICTS: readonly ReconciliationVerdict[] = ["stripe_over", "stripe_under", "ambiguous"];
+/** The four a person must look at (G13, and S8's invoice_short: the final
+ *  invoice bills less than Stripe's own meter counted). */
+export const ALERTING_VERDICTS: readonly ReconciliationVerdict[] = ["stripe_over", "stripe_under", "ambiguous", "invoice_short"];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NIGHT_OPENS_MS = 8 * 60 * 60 * 1000;
@@ -98,6 +99,21 @@ export async function latestReconciliations(
     }
   }
   return out;
+}
+
+/** The newest row of one (account, meter) whose window_start is BEFORE `beforeIso`,
+ *  or null. The nightly step's closed period: once the current period has its
+ *  own (newer) row, latestReconciliations no longer shows the row before it, and
+ *  that row is what says whether the closed period was compared to its end (S8). */
+export async function reconciliationBefore(
+  db: SupabaseClient, accountId: string, meter: MeterKey, beforeIso: string,
+): Promise<Reconciliation | null> {
+  const { data, error } = await db.from("billing_reconciliations").select(COLUMNS)
+    .eq("account_id", accountId).eq("meter", meter).lt("window_start", beforeIso)
+    .order("window_start", { ascending: false }).range(0, 0);
+  if (error) throw new Error(`reconciliationBefore failed: ${error.message}`);
+  const row = ((data ?? []) as Row[])[0];
+  return row ? toReconciliation(row) : null;
 }
 
 /** "<accountId>:<meter>:<windowStartMs>" for every row checked at or after
