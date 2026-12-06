@@ -60,12 +60,13 @@ import {
 } from "@/lib/voice/knowledge/payload";
 import { effectiveStatusOrUnknown, hoursChain, dayKey } from "@/lib/business-status/status";
 import {
-  CAPTURE_LEAD_TOOL, parseCaptureLead, budgetNotice,
+  CAPTURE_LEAD_TOOL, budgetNotice,
 } from "@/lib/concierge/prompt";
 import { conciergeStrings } from "@/lib/concierge/strings";
 import { billingEnforced } from "@/lib/billing/enforce";
-import { fileLead, leadHasContact } from "@/lib/concierge/lead";
-import { sanitizeWebLead, withDroppedNote, type Dropped } from "@/lib/voice/tools/placeholders";
+import { fileLead } from "@/lib/concierge/lead";
+import { withDroppedNote, type Dropped } from "@/lib/voice/tools/placeholders";
+import { decideWebCapture, webCaptureResult, type WebCaptureOutcome } from "@/lib/voice/tools/web-capture";
 
 export const runtime = "nodejs";
 /** One model call with a 20s ceiling, plus the reads around it. Nothing here
@@ -96,37 +97,8 @@ const FAILED = Symbol("failed");
 
 type Db = ReturnType<typeof serviceDbType>;
 
-/** What happened to one capture_lead call. `already_on_file` covers both a
- *  conversation that filed its one lead on an earlier turn and a turn that
- *  lost the race to another tab: either way a lead is on file and THESE
- *  details were not added. */
-type CaptureOutcome = "filed" | "needs_contact" | "already_on_file" | "unusable" | "failed";
-
-/**
- * The tool result the model hears (D-047), worded to match exactly what the
- * code did. Model-facing, not customer copy: the visitor reads whatever the
- * model writes from it.
- *
- * `needs_contact` (danlo, 2026-10-09): a name with no valid email and no
- * valid phone is HELD, not filed (`leadHasContact`, lib/concierge/lead.ts), so
- * the conversation's one lead slot stays free. The model is told to ask for
- * one; the next capture that carries it files normally, name included. A
- * visitor who never gives one leaves no lead.
- */
-function captureResult(outcome: CaptureOutcome): { ok: boolean; result?: string; error?: string } {
-  switch (outcome) {
-    case "filed":
-      return { ok: true, result: "Recorded. The team will follow up with them." };
-    case "needs_contact":
-      return { ok: false, error: "Not recorded yet: the team needs an email address or a phone number to reach them. Ask the visitor for one, then call capture_lead again with it. If they would rather not give one, nothing is recorded; do not say the team will follow up." };
-    case "already_on_file":
-      return { ok: true, result: "A lead from this chat was already recorded earlier; these new details were not added." };
-    case "unusable":
-      return { ok: false, error: "Not recorded: their name is missing. Ask for it." };
-    case "failed":
-      return { ok: false, error: "Not recorded: their details could not be saved just now. Do not say they were passed on or that anyone will follow up." };
-  }
-}
+// What one capture_lead call decides, and the words the model hears back (D-047), live in
+// lib/voice/tools/web-capture.ts, shared with the corpus stub so a corpus run hears what a real chat hears.
 
 /** The only assistant line stored for a turn that was NOT an answer (an
  *  empty completion, `spoken`'s fallback), in either language. */
@@ -669,28 +641,32 @@ export async function POST(
     // than a save that failed.
     // ONE outcome per capture, and the tool result below says exactly that
     // (review of D-047): the result text must match what the code did.
-    let outcome: CaptureOutcome = "already_on_file";
+    let outcome: WebCaptureOutcome = "already_on_file";
     // S-47b v3: placeholder values are never filed, and neither is a name taken only from the visitor's email
-    // address (lib/voice/tools/placeholders.ts; every visitor line is in hand here). A dropped name is no name:
-    // the "unusable" path. The model hears what was dropped and why, beside the outcome's own words.
+    // address (lib/voice/tools/placeholders.ts; every visitor line is in hand here). Model switch PR 2b: nor a
+    // sentence filed as a name, nor a name left out (the schema allows it). Any of these is no name: the
+    // "needs_name" path. The model hears what was dropped and why, beside the outcome's own words.
     let dropped: Dropped[] = [];
     // The tool handler (the `run` below): capture_lead's whole rule set, unchanged by the move into the shared
     // tool turn (lib/ai/tool-turn.ts). What it returns is what the model hears as the tool's result.
     const captureLead = async (_name: string, _args: Record<string, unknown>, toolArgs: string) => {
       captureRan = true;
       if (!conversation.submission_id) {
-        const parsed = parseCaptureLead(toolArgs);
         const visitorSaid = [...conversation.transcript.filter((t) => t.role === "visitor").map((t) => t.text), text];
-        const clean = parsed ? sanitizeWebLead(parsed, visitorSaid) : null;
-        dropped = clean?.dropped ?? [];
-        const lead = clean?.lead ?? null;
-        outcome = "unusable";
-        if (lead && !leadHasContact(lead)) {
+        const decided = decideWebCapture(toolArgs, visitorSaid);
+        dropped = decided.dropped;
+        if (decided.outcome === "needs_name") {
+          outcome = "needs_name";
+          // The reason only (placeholder, email_name, not_a_name, or missing), never the value: it is personal data.
+          const why = decided.dropped.find((d) => d.field === "fullName")?.why ?? "missing";
+          log("capture_lead ignored: no usable name", { conversationId, why });
+        } else if (decided.outcome === "needs_contact") {
           // HELD, not filed (danlo, 2026-10-09): the one lead slot stays free
           // for the capture that carries a way to reach them.
           outcome = "needs_contact";
           log("capture_lead held: no email or phone", { conversationId });
-        } else if (lead) {
+        } else {
+          const lead = decided.lead;
           filed = await fileLead({
             db, accountId: profile.account_id,
             // conversation.form_id, NOT profile.concierge_form_id (I1,
@@ -724,12 +700,9 @@ export async function POST(
             if (after?.submission_id) { outcome = "already_on_file"; filed = true; }
             else outcome = "failed";
           }
-        } else {
-          log("capture_lead ignored: unusable arguments", { conversationId });
         }
-    
       }
-      return withDroppedNote(captureResult(outcome), dropped, "web");
+      return withDroppedNote(webCaptureResult(outcome), dropped, "web");
     };
 
     // D-047: THE CAPTURE'S RESULT GOES BACK TO THE MODEL before the visitor
@@ -761,7 +734,7 @@ export async function POST(
         failed: (cls) => {
           log("capture_lead failed", { conversationId, error: cls });
           outcome = "failed";
-          return captureResult("failed");
+          return webCaptureResult("failed");
         },
       });
       // Plain text before it goes anywhere: the bubble shows markdown as

@@ -164,6 +164,7 @@ import {
   CONCIERGE_MAX_TURNS, CONCIERGE_MAX_MESSAGE_CHARS, CONCIERGE_MAX_REPLY_TOKENS,
 } from "@/lib/concierge/guards";
 import { conciergeStrings } from "@/lib/concierge/strings";
+import { webCaptureResult } from "@/lib/voice/tools/web-capture";
 import { effectiveStatusOrUnknown } from "@/lib/business-status/status";
 import { gateRpc, type GateOver, type GateRpcCall } from "@/lib/ai/testing/open-gate";
 // The route imports the gateway lazily, inside the handler; loading it here keeps that cost out of the first
@@ -1215,8 +1216,8 @@ describe("POST /api/concierge/[publicId]/turn — the capture's result reaches t
     return JSON.parse(String((sentToModel(1) as unknown as Sent).messages.at(-1)!.content));
   }
 
-  // A name and a need is a filable lead (`required: ["fullName", "need"]`),
-  // but nobody can call it back. "The team will follow up" would be a promise
+  // A name and a need parse as a lead (the schema requires only `need`; the
+  // route asks for a missing name), but nobody can call it back. "The team will follow up" would be a promise
   // with no way to keep it.
   // danlo, 2026-10-09: a name with no email and no phone is HELD, not filed.
   // Filing it would spend the conversation's ONE lead slot on a lead the team
@@ -1270,16 +1271,88 @@ describe("POST /api/concierge/[publicId]/turn — the capture's result reaches t
   });
 
   // S-47b v3 (corpus run 2): placeholders never get stored (lib/voice/tools/placeholders.ts).
-  it("a placeholder name ('User') files NOTHING: the 'unusable' answer plus what was dropped and why (mutation: route skips sanitizeWebLead -> FAILS)", async () => {
+  it("a placeholder name ('User') files NOTHING: the 'needs_name' answer plus what was dropped and why (mutation: route skips sanitizeWebLead -> FAILS)", async () => {
     fetchMock
       .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "User", phone: "9565550100", need: "Urgent: flooding." }))
       .mockResolvedValueOnce(modelReplies("What's your name?"));
     await laterTurn();
     expect(dbFns.createSubmission).not.toHaveBeenCalled();
     expect(toolResult()).toEqual({
-      ok: false, error: "Not recorded: their name is missing. Ask for it.",
+      ok: false, error: webCaptureResult("needs_name").error,
       note: `Left out of the record, because a record holds only what they said: fullName "User" (a placeholder, not something they said). If you need any of it, ask them; never fill it in yourself.`,
     });
+  });
+  // Model switch PR 2b (web corpus on gpt-6-luna, events 06 r1/r2): the visitor's answer filed as the name.
+  it("a sentence as the name files NOTHING, even with a valid phone; the model is told to ask for the name (mutation: skip the name-shape check -> FAILS)", async () => {
+    fetchMock
+      .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "Es para una boda en junio", phone: "9565550100", need: "Event: boda. Date: junio." }))
+      .mockResolvedValueOnce(modelReplies("¿Me da su nombre, por favor?"));
+    await laterTurn({ text: "Es para una boda en junio." });
+    expect(dbFns.createSubmission).not.toHaveBeenCalled();
+    expect(enrichMock).not.toHaveBeenCalled();
+    expect(toolResult()).toEqual({
+      ok: false, error: webCaptureResult("needs_name").error,
+      note: `Left out of the record, because a record holds only what they said: fullName "Es para una boda en junio" (something else they said, not their name). If you need any of it, ask them; never fill it in yourself.`,
+    });
+  });
+  it("logs WHY a name was refused, never the name itself (mutation: drop the reason from the log -> FAILS)", async () => {
+    // An earlier test leaves console.log spied, and spyOn returns that same spy: read only this test's calls.
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const before = spy.mock.calls.length;
+    try {
+      fetchMock
+        .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "Es para una boda en junio", phone: "9565550100", need: "Event: boda." }))
+        .mockResolvedValueOnce(modelReplies("¿Me da su nombre?"));
+      await laterTurn({ text: "Es para una boda en junio." });
+      const lines = spy.mock.calls.slice(before).map((c) => String(c[0]));
+      const line = lines.find((l) => l.includes("capture_lead ignored"));
+      expect(JSON.parse(line!)).toMatchObject({ msg: "capture_lead ignored: no usable name", why: "not_a_name" });
+      expect(lines.join("\n")).not.toContain("boda");
+      expect(lines.join("\n")).not.toContain("9565550100");
+    } finally { spy.mockRestore(); }
+  });
+  it("a name left out logs why as 'missing'", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const before = spy.mock.calls.length;
+    try {
+      fetchMock
+        .mockResolvedValueOnce(modelCallsCaptureLead({ phone: "9565550100", need: "Event: boda." }))
+        .mockResolvedValueOnce(modelReplies("¿Me da su nombre?"));
+      await laterTurn();
+      const line = spy.mock.calls.slice(before).map((c) => String(c[0])).find((l) => l.includes("capture_lead ignored"));
+      expect(JSON.parse(line!)).toMatchObject({ why: "missing" });
+    } finally { spy.mockRestore(); }
+  });
+  it("a real name with ONE ambiguous word ('Nguyen The Anh') files on the FIRST call (fix round 1: the reviewer's lost lead)", async () => {
+    fetchMock
+      .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "Nguyen The Anh", phone: "9565550100", need: "Event: boda." }))
+      .mockResolvedValueOnce(modelReplies("Thanks."));
+    await laterTurn({ text: "Nguyen The Anh, 9565550100" });
+    expect(dbFns.createSubmission).toHaveBeenCalledTimes(1);
+  });
+  it("a refused real name files once the visitor has typed it alone twice (the escape; mutation: the escape never yields -> FAILS)", async () => {
+    dbFns.getConciergeConversation.mockResolvedValue({ ...CONVERSATION, transcript: [{ role: "visitor", text: "Nguyen The Que", at: "" }, { role: "assistant", text: "¿Me repite su nombre?", at: "" }] });
+    fetchMock
+      .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "Nguyen The Que", phone: "9565550100", need: "Event: boda." }))
+      .mockResolvedValueOnce(modelReplies("Gracias."));
+    await laterTurn({ text: "Nguyen The Que" });
+    expect(dbFns.createSubmission).toHaveBeenCalledTimes(1);
+  });
+  it("the name left out (the schema allows it now) with a valid phone files NOTHING and asks for the name", async () => {
+    fetchMock
+      .mockResolvedValueOnce(modelCallsCaptureLead({ phone: "9565550100", need: "Event: boda." }))
+      .mockResolvedValueOnce(modelReplies("¿Me da su nombre, por favor?"));
+    await laterTurn();
+    expect(dbFns.createSubmission).not.toHaveBeenCalled();
+    expect(toolResult()).toEqual(webCaptureResult("needs_name"));
+  });
+  it("a long real name with particles and a phone files, the name whole (mutation: refuse 4+ words -> FAILS)", async () => {
+    fetchMock
+      .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "María de los Ángeles Treviño de la Garza", phone: "9565550100", need: "Event: boda." }))
+      .mockResolvedValueOnce(modelReplies("Gracias, María."));
+    await laterTurn({ text: "Soy María de los Ángeles Treviño de la Garza, 9565550100" });
+    expect(dbFns.createSubmission).toHaveBeenCalledTimes(1);
+    expect(toolResult()).toMatchObject({ ok: true });
   });
   it("a name taken only from the email address files NOTHING; the visitor's own address does not count as saying it", async () => {
     dbFns.getConciergeConversation.mockResolvedValue({ ...CONVERSATION, transcript: [{ role: "visitor", text: "¿Más o menos cuánto cuesta asegurar mi casa?", at: "" }] });
