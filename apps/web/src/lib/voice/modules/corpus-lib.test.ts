@@ -190,6 +190,11 @@ describe("stubToolResult: every tool answers ok, except the live refusals a corp
       expect(stubToolResult("capture_lead", { fullName: "Es para una boda en junio", phone: "956-555-0199", need: "Event: boda." }, { ...WEB, said: SAID }))
         .toEqual({ ok: false, error: UNUSABLE, note: droppedNote([{ field: "fullName", value: "Es para una boda en junio", why: "not_a_name" }], "web") });
     });
+    it("the escape reaches the stub: a refused real name typed alone twice is ok, typed once it is not (mutation: the escape never yields -> FAILS)", () => {
+      const a = { fullName: "Nguyen The Que", phone: "956-555-0199", need: "Event: boda." };
+      expect(stubToolResult("capture_lead", a, { ...WEB, said: ["Hola", "Nguyen The Que"] })).toMatchObject({ ok: false, error: UNUSABLE });
+      expect(stubToolResult("capture_lead", a, { ...WEB, said: ["Nguyen The Que", "Nguyen The Que"] })).toEqual({ ok: true });
+    });
     it("a long real name with a phone is ok", () => {
       expect(stubToolResult("capture_lead", { fullName: "María de los Ángeles Treviño de la Garza", phone: "956-555-0199", need: "Event: boda." }, { ...WEB, said: ["Soy María de los Ángeles Treviño de la Garza"] }))
         .toEqual({ ok: true });

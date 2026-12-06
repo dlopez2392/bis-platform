@@ -657,7 +657,9 @@ export async function POST(
         dropped = decided.dropped;
         if (decided.outcome === "needs_name") {
           outcome = "needs_name";
-          log("capture_lead ignored: no usable name", { conversationId });
+          // The reason only (placeholder, email_name, not_a_name, or missing), never the value: it is personal data.
+          const why = decided.dropped.find((d) => d.field === "fullName")?.why ?? "missing";
+          log("capture_lead ignored: no usable name", { conversationId, why });
         } else if (decided.outcome === "needs_contact") {
           // HELD, not filed (danlo, 2026-10-09): the one lead slot stays free
           // for the capture that carries a way to reach them.

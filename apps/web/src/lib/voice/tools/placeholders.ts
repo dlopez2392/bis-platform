@@ -68,34 +68,45 @@ export function isPlaceholderName(value: string): boolean {
  * Model switch PR 2b (the web corpus on gpt-6-luna, events 06 r1/r2 and 08 r2): asked for a name, the visitor answered
  * with something else ("Es para una boda en junio.", "Es que ya tengo todo listo") and the model filed THAT as fullName.
  *
- * The rule: a name never carries a word only a sentence carries. Each word below is a verb, a conjunction, a
- * preposition, a question word or a courtesy that is no given name, surname or particle we know of; one of them, as a
- * whole word, means the value is something else they said. Matched on lower case WITH accents, so Vietnamese "Thế" is
- * not "the" (the Spanish words are listed with and without their accents, as visitors type both).
+ * The rule, two tiers (fix round 1: one tier refused 64 of 137 real names, "Nguyen The Anh" and "Henk ten Have" among
+ * them). A STRONG word is a first-person verb or a courtesy that is never part of a name: one, as a whole word, refuses.
+ * A WEAK word is one a sentence carries and a name only rarely does ("The" is Vietnamese Thế, "Que" is Quế, "Have" is
+ * Dutch, "Lista", "Soy" and "Para" are surnames): it takes two DIFFERENT weak words to refuse. Compared with case and
+ * accents off, so "Cuánto" and "cuanto" are one word.
  *
- * Left OFF on purpose, because they are real names or name parts: the particles (de, del, la, las, los, y, van, von,
- * da, do, dos, du, le, mc, al, el), and un (Kim Jong Un), en (Lai En), una (Úna), pero (Pero), esta (Esta), nada
+ * Left OFF on purpose, because they are common names or name parts: the particles (de, del, la, las, los, y, van, von,
+ * da, do, dos, du, le, mc, al, el, ten), and un (Kim Jong Un), en (Lai En), una (Úna), pero (Pero), esta (Esta), nada
  * (Nada), are (Are), you (You), my, mi, ya, son, an, con, como, hay, can, will, may, so, how, hi, am, a, i, me, we.
- * Known misses, accepted: a fragment made only of nouns and those words ("Boda en junio", "Fiesta"). Known false
- * refusal: a name that IS one of the words below; the model is told to ask, so the cost is one more question.
+ * Known misses, accepted: a fragment of nouns and at most one weak word ("Boda en junio", "Fiesta", "Soy Ana").
  *
- * Not "equals a whole message the visitor typed": a real name typed alone ("Ana García") equals one too, so that
- * signal cannot separate the two without this same word test, and it misses a fragment the model cut out of a
- * message ("una boda en junio"). WEB ONLY (sanitizeWebLead): the phone's isPlaceholderName is unchanged by it.
+ * The escape (sanitizeWebLead): a refused value is recorded once the visitor has typed exactly it, as a whole message,
+ * in two separate messages. The live route replays no tool results, so without it a real name the rule refuses would be
+ * re-sent and refused on every turn until the cap. WEB ONLY: the phone's isPlaceholderName and bookingName never call it.
  */
-const SENTENCE_WORDS = new Set([
-  // Spanish
-  "es", "estoy", "estamos", "para", "porque", "que", "qué", "tengo", "tiene", "tienen", "tenemos", "listo", "lista",
-  "quiero", "queremos", "quisiera", "necesito", "necesitamos", "busco", "cuanto", "cuánto", "cuanta", "cuánta",
-  "cuantos", "cuántos", "cuando", "cuándo", "donde", "dónde", "soy", "llamo", "gracias", "puedo", "puede", "pueden",
-  "gustaria", "gustaría", "tambien", "también", "ahora", "aqui", "aquí", "algo", "eso", "esto",
-  // English
-  "is", "was", "were", "the", "for", "with", "from", "this", "that", "need", "needs", "want", "wants", "looking",
-  "have", "has", "had", "about", "please", "thanks", "thank", "hello", "would", "could", "should", "what", "when",
-  "where", "which", "there", "your", "our", "it", "its",
-]);
+export const SENTENCE_WORDS = {
+  strong: new Set([
+    "necesito", "necesitamos", "quiero", "queremos", "quisiera", "tengo", "tenemos", "estoy", "estamos", "busco",
+    "buscamos", "llamo", "gustaria", "gracias", "puedo",
+    "need", "want", "thanks", "thank", "hello", "please", "looking",
+  ]),
+  weak: new Set([
+    "es", "para", "que", "tiene", "tienen", "algo", "listo", "lista", "cuanto", "cuanta", "cuantos", "cuando", "donde",
+    "soy", "puede", "pueden", "tambien", "ahora", "aqui", "eso", "esto", "porque",
+    "is", "it", "was", "were", "the", "for", "with", "from", "this", "that", "have", "has", "had", "about", "would",
+    "could", "should", "what", "when", "where", "which", "there", "your", "our", "its",
+  ]),
+} as const;
+/** Lower case, accents off, letters only: the words of a value, in order. */
+const wordsOf = (value: string) => norm(value).split(/[^\p{L}]+/u).filter(Boolean);
 export function isSentenceNotName(value: string): boolean {
-  return value.normalize("NFC").toLowerCase().split(/[^\p{L}\p{M}]+/u).some((w) => SENTENCE_WORDS.has(w));
+  const words = wordsOf(value);
+  if (words.some((w) => SENTENCE_WORDS.strong.has(w))) return true;
+  return new Set(words.filter((w) => SENTENCE_WORDS.weak.has(w))).size >= 2;
+}
+/** The escape: the visitor typed exactly this value (case, accents and punctuation aside) as two separate messages. */
+function typedAloneTwice(value: string, said: readonly string[]): boolean {
+  const key = wordsOf(value).join(" ");
+  return key !== "" && said.filter((t) => wordsOf(t).join(" ") === key).length >= 2;
 }
 
 /** A whole phone number or email value that is no contact at all. */
@@ -271,7 +282,7 @@ type WebLead = { fullName: string; email: string; phone: string; need: string };
 export function sanitizeWebLead(lead: WebLead, said: readonly string[]): { lead: WebLead | null; dropped: Dropped[] } {
   const dropped: Dropped[] = [];
   if (isPlaceholderName(lead.fullName)) return { lead: null, dropped: [{ field: "fullName", value: lead.fullName, why: "placeholder" }] };
-  if (isSentenceNotName(lead.fullName)) return { lead: null, dropped: [{ field: "fullName", value: lead.fullName, why: "not_a_name" }] };
+  if (isSentenceNotName(lead.fullName) && !typedAloneTwice(lead.fullName, said)) return { lead: null, dropped: [{ field: "fullName", value: lead.fullName, why: "not_a_name" }] };
   if (nameTakenFromEmail(lead.fullName, lead.email, said)) return { lead: null, dropped: [{ field: "fullName", value: lead.fullName, why: "email_name" }] };
   const contact = (field: "email" | "phone") => {
     if (lead[field] && isPlaceholderContact(lead[field])) { dropped.push({ field, value: lead[field], why: "placeholder" }); return ""; }

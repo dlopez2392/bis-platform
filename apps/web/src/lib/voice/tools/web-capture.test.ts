@@ -40,6 +40,19 @@ describe("decideWebCapture: real names are recorded", () => {
     expect(d.outcome).toBe("ready");
     expect(d.lead).toEqual({ fullName: name, email: "", phone: PHONE, need: "Event: boda." });
   });
+  // Fix round 1: the reviewer's names with one ambiguous word, each filed on the FIRST call (nothing typed before it).
+  it.each([
+    "Nguyen The Anh", "Nguyen The Vinh", "Anne The", "Ton That Tung", "Ton That Thien", "Nguyen Thi Que", "Que Tran",
+    "Henk ten Have", "Jan ten Have", "Alberto Lista", "María Lista", "Nicolas About", "Tom With", "Lars From",
+    "Soy Kim", "Para Santos", "Ali Has", "Hans Was",
+  ])("%j with a phone is ready on the first call (mutation: every weak word refuses on one hit -> FAILS)", (name) => {
+    expect(decideWebCapture(args({ fullName: name, phone: PHONE, need: "Event: boda." }), []).outcome).toBe("ready");
+  });
+  it("a name the shape check refuses is ready once the visitor typed it alone twice (the escape, through the shared function)", () => {
+    const a = args({ fullName: "Nguyen The Que", phone: PHONE, need: "Event: boda." });
+    expect(decideWebCapture(a, ["Nguyen The Que"]).outcome).toBe("needs_name");
+    expect(decideWebCapture(a, ["Nguyen The Que", "Nguyen The Que"]).outcome).toBe("ready");
+  });
   it("a real name with no valid email or phone is held for the contact, as before", () => {
     expect(decideWebCapture(args({ fullName: "Ana", phone: "12", need: "x" }), ["Ana"]).outcome).toBe("needs_contact");
   });
