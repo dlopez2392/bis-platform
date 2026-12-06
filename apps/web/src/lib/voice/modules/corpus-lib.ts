@@ -5,10 +5,10 @@
 import { toolSchemas } from "../tools/schemas";
 import { bookingMode } from "../booking-mode";
 import type { VoicePromptInput } from "../session-config";
-import { CAPTURE_LEAD_TOOL, parseCaptureLead } from "../../concierge/prompt";
-import { isValidEmail, isValidPhone } from "../../forms/guards";
+import { CAPTURE_LEAD_TOOL } from "../../concierge/prompt";
 import { formatWhen } from "../../booking/time";
-import { capturePhoneLead, messageBody, bookingName, sanitizeWebLead, withDroppedNote } from "../tools/placeholders";
+import { capturePhoneLead, messageBody, bookingName, withDroppedNote } from "../tools/placeholders";
+import { decideWebCapture, webCaptureResult } from "../tools/web-capture";
 import type { TradeModuleId } from "./index";
 import type { ModelRoute } from "../../ai/tasks";
 // S-47e (Task 14): the corpus stub's per-item identity session, so a corpus run follows the SAME ladder
@@ -181,11 +181,6 @@ export function realtimeToolAsChat(schema: unknown): unknown {
   return { type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } };
 }
 
-/** Word for word from captureResult("needs_contact"), api/concierge/[publicId]/turn/route.ts (a test reads
- *  the route's source and fails when the two drift). */
-const NEEDS_CONTACT = "Not recorded yet: the team needs an email address or a phone number to reach them. Ask the visitor for one, then call capture_lead again with it. If they would rather not give one, nothing is recorded; do not say the team will follow up.";
-/** Word for word from captureResult("unusable"), the same route: no fullName, nothing filed (a test reads it). */
-const UNUSABLE = "Not recorded: their name is missing. Ask for it.";
 /** registry.ts's own DAY_RE. */
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -220,9 +215,10 @@ export type StubContext = {
 
 /** Every tool answers ok and is logged (spec section 7), except the live refusals a corpus item can trigger,
  *  each word for word from the live code:
- *  - web capture_lead with no name: the chat route files nothing (parseCaptureLead returns null; "unusable");
- *  - web capture_lead with a name but no valid email and no valid phone: the chat route HOLDS it
- *    (leadHasContact, lib/concierge/lead.ts, mirrored with the same two validators; a test checks parity);
+ *  - web capture_lead with no usable name (left out, empty, a placeholder, a sentence, from the email): the chat
+ *    route files nothing and asks for the name ("needs_name");
+ *  - web capture_lead with a name but no valid email and no valid phone: the chat route HOLDS it ("needs_contact");
+ *    both through the route's own decideWebCapture and webCaptureResult (tools/web-capture.ts), never a copy;
  *  - phone take_message with an empty body: registry.ts's "message body required";
  *  - check_availability with a date that is not YYYY-MM-DD: registry.ts's refusal (never a thrown Invalid Date).
  *  check_availability answers exactly as the live tool does, `{ slots }` with no `ok` (registry.ts, M5),
@@ -236,13 +232,9 @@ export function stubToolResult(name: string, args: Record<string, unknown>, ctx:
     })) };
   }
   if (name === "capture_lead" && ctx.medium === "web") {
-    const parsed = parseCaptureLead(JSON.stringify(args));
-    const clean = parsed ? sanitizeWebLead(parsed, ctx.said ?? []) : null;
-    const dropped = clean?.dropped ?? [];
-    const lead = clean?.lead ?? null;
-    if (!lead) return withDroppedNote({ ok: false, error: UNUSABLE }, dropped, "web");
-    if (!(isValidEmail(lead.email) || isValidPhone(lead.phone))) return withDroppedNote({ ok: false, error: NEEDS_CONTACT }, dropped, "web");
-    return withDroppedNote({ ok: true }, dropped, "web");
+    // The live route's own decision and words (tools/web-capture.ts). "ready" is { ok: true }: the stub files nothing.
+    const d = decideWebCapture(JSON.stringify(args), ctx.said ?? []);
+    return withDroppedNote(d.outcome === "ready" ? { ok: true } : webCaptureResult(d.outcome), d.dropped, "web");
   }
   if (ctx.medium === "phone") {
     // S-47e (Task 14, O2): with a session, the five identity-bearing tools run registry.ts's OWN flow

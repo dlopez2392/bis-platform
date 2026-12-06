@@ -55,12 +55,27 @@ Do these in order. Who does each is in brackets.
 3. [Claude] If any probe contradicts its assumption, fix it first. One did:
    **B4** (section 8). Its fix for now is a rule, step 9; no code changed.
    S8 also left an open item: usage from a period's last hour can miss that
-   period's invoice if it reaches Stripe late (section 9.13).
+   period's invoice if it reaches Stripe late. **Answered 2026-12-05
+   (section 9.13, probes P1 and P2):** a late event is in the meter total and
+   on NO invoice. The fix is a longer finalization delay in Stripe (step 4a)
+   and the nightly invoice check (`invoice_short`, sections 9.9 and 9.10).
 
 **B. Live Stripe (once)**
 4. [danlo] LIVE mode: **confirm** the failed-payment settings match section
    1 step 6 (the after-the-last-retry setting is already made), and fill in
    the rest of its table.
+4a. [danlo] LIVE mode: the **invoice finalization grace period, 48 hours**, for
+   invoices "from a subscription cycle" that "have a metered price". Do it in
+   a sandbox first and read one created invoice's `automatically_finalizes_at`
+   minus `created` (it should be 172,800 seconds). **Decided 2026-12-05
+   (danlo): 48 hours** (24 and 72 are the alternatives; 72 is Stripe's
+   maximum). The page and menu names are from Stripe's documentation, read
+   2026-12-05 (Settings, Billing, Invoices, "Invoice finalization grace
+   period"), not seen in the dashboard; no API sets it that we found. Nothing
+   in BIS can see whether it is still set: the nightly step logs the grace each
+   closed invoice actually had (9.6), and an invoice under 48 hours is an
+   error line, so a reverted setting shows on the first period. The webhook
+   endpoint is NOT changed: it stays at exactly six events.
 5. [danlo] Vercel Production only, Sensitive: `STRIPE_SECRET_KEY` = the LIVE
    secret key. Never on Preview.
 6. [danlo] The live webhook endpoint, its six events and API version
@@ -472,12 +487,14 @@ only protection.
 The tripwire (switch off only) is the Work page's banner: "Usage for N
 client(s) hasn't reached Stripe in over a day …". The usage report logs the
 account ids: `usage report: usage unreported for over 24 hours on N billed
-account(s): <ids>`. **While that banner shows, with the switch off:** before
-each affected client's Stripe invoice finalises, open the upcoming invoice by
-hand. Compare its usage quantities with the client's Billing card for the same
-period. If Stripe's number is higher, the difference was counted twice, so
-correct the invoice in Stripe before it finalises **(how Stripe lets a draft
-invoice be corrected was not re-read)**.
+account(s): <ids>`. **While that banner shows, with the switch off:** once
+each affected client's invoice for the period is FINAL (never judge a draft:
+its lines are not the bill, 9.10), compare its usage quantities with the
+client's Billing card for the same period. The nightly invoice check (9.10)
+does this comparison too and raises `invoice_short` when the invoice is lower.
+If Stripe's number is higher, the difference was counted twice: credit it to
+the client in Stripe **(how Stripe credits a finalized invoice was not
+re-read)**.
 
 A separate line, `usage report: N unreported usage row(s) of billed accounts
 are older than Stripe accepts (34 days); they will never be billed`, is lost
@@ -787,7 +804,8 @@ with a row Stripe already reports; it does not make Stripe report anything.
    queue's "Payment failed:" line already shows these accounts today.
 2. **Run the TEST-mode probe below (9.13) once**, in TEST mode, before
    trusting day counts and invoice timing against a real client. Done
-   2026-11-26; read 9.13's open item before step 4.
+   2026-11-26. 9.13's open item (usage that misses the invoice) is answered by
+   9.10: the 48-hour grace and the nightly invoice check.
 3. **Check every billed account's plan features and transfer numbers BEFORE
    step 4.** The moment the switch goes on, a plan with `voice_receptionist:
    false` sends that account's calls to its OWN transfer number at once (not
@@ -876,14 +894,29 @@ with a row Stripe already reports; it does not make Stripe report anything.
   `console.log` (an everyday line, not an error) every tick until the nightly
   re-read or the next webhook confirms it.
 
-**The nightly step (runs inside `usageReport`, switch on only):**
-`remirrored`, `reconciled`, `mismatched`, `heldStamped`, `heldSent`,
-`reconcileFailed`, `reconcileSkippedBudget`. An alerting verdict is always
-logged with `console.error`:
+**The nightly step (runs inside `usageReport`, every tick; what it does
+depends on the switch):** with `BILLING_ENFORCE` **off** it still READS and
+ALERTS: it compares each period's usage with Stripe, saves the verdict, and
+judges a closed period's final invoice (9.10). It writes no pause or standing
+and acts on no usage: no re-mirror of past-due subscriptions, no held row sent
+or stamped, no `accounts.permissions` rewrite. With it **on**, it also does
+those. Counters: `remirrored`, `reconciled`, `mismatched`, `heldStamped`,
+`heldSent`, `reconcileFailed`, `reconcileSkippedBudget` (`remirrored`,
+`heldStamped` and `heldSent` stay 0 with the switch off). An alerting verdict
+is always logged with `console.error`:
 ```
 billing nightly: <meter> for account <id>[ (closed period)] is <verdict>:
 Stripe <n>, BIS settled <n>, in flight <n>, held <n> (window <start> to <end>)
 ```
+The closed period's invoice logs: `invoice <id> (account <id>) was finalized <h>
+hours after it was created` (normal; the hours should read 48), the same line as
+an **error** saying `expected 48: check the invoice finalization setting in
+Stripe` when it is under (a reverted grace setting), `is still a draft` while
+Stripe holds it (read again every tick, one list call), and `the closed period's
+invoice for account <id> is not judged: <reason>` when it will not be judged (no
+cycle invoice on this subscription a day after the period end, a draft five days
+on, unreadable, or no metered line). None of these keeps the usage comparison
+or the held-row handling from running.
 `reconcileSkippedBudget` above 0 most nights means the 60-second budget ran
 out before every account was reached — not a fault by itself (the next tick
 resumes whatever a tick's budget did not reach, section 9's own `nightlyRunStart`
@@ -938,9 +971,10 @@ order by checked_at desc;
 | `match` | Stripe's total is inside what BIS settled (plus what is still in flight). | Nothing. |
 | `held_at_stripe` | BIS had held this usage past 20 hours, but Stripe's total already counts it. | Nothing — the nightly step stamps it `reported_at` itself. |
 | `held_missing` | BIS had held this usage past 20 hours, and Stripe's total does NOT count it. | Nothing — the nightly step sends it with the ORIGINAL identifier (so a later "duplicate" answer still only stamps it, never double-counts) and stamps it. |
-| `stripe_over` | Stripe's total is HIGHER than everything BIS can account for, held rows included. | Check the account's draft invoice BEFORE it finalises (S8, 9.10) and credit the difference if it is real. |
+| `stripe_over` | Stripe's total is HIGHER than everything BIS can account for, held rows included. | Once the period's invoice is final, compare it with the account's Billing card (9.10; a draft's lines are not the bill) and credit the difference if it is real. |
 | `stripe_under` | Stripe's total is LOWER than BIS settled alone. Stripe dropped an event it accepted (assumption A12: a 200 from `meterEvents.create` means RECEIVED, not that it will bill). | A manual invoice item for the difference, or accept the loss — an owner decision, not automatic. |
-| `ambiguous` | The held and non-held ranges overlap, or Stripe's total is a non-integer, or it falls strictly between the two ranges. | Compare `usage_events` for the account, meter and window against Stripe's own `listEventSummaries` for the same window, by hand. |
+| `invoice_short` | A closed period's FINAL invoice bills LESS than BIS itself settled for that period (the P1 case: a late meter event that is in Stripe's meter total and on no invoice). The row's `stripe_total` is what the invoice bills. | Bill the shortfall (9.10). Only when the invoice is below BIS's own count: an invoice equal to BIS's count with a HIGHER meter total is `stripe_over`, Stripe over-counting, and billing it would charge the client twice. |
+| `ambiguous` | The held and non-held ranges overlap, or Stripe's total is a non-integer, or it falls strictly between the two ranges; or, on a closed period, the invoice bills MORE than everything BIS recorded. | Compare `usage_events` for the account, meter and window against Stripe's own `listEventSummaries` for the same window, by hand. |
 
 **A false `ambiguous` from a held send split across ticks.** The nightly
 step sends a `held_missing` window's held rows one at a time, each only while
@@ -954,15 +988,40 @@ the same window: if the remaining rows went out, it reads `match` (or
 
 ### 9.10 A closed-period mismatch (S8)
 
-Stripe finalises a period's invoice 60 minutes after the period ends
-(observed in TEST mode on 2026-11-26, S8 in 9.13). The nightly step compares a
-just-closed period once, on the first night after it closes — usually AFTER
-that invoice is already final, so this comparison REPORTS a mismatch, it
-cannot prevent one. It also cannot see usage that reached Stripe after the
-invoice was final: see 9.13's open item. If it shows `stripe_over` or `stripe_under` on a closed
-period (the row's `window_end` is before the account's current period
-started), credit or adjust the FINAL invoice directly, the same as any other
-mismatch (9.9) — there is no draft left to fix.
+A cycle invoice is created at the period end and finalized after Stripe's
+finalization delay (60 minutes by default; **48 hours once the grace period in
+checklist step 4a is set**). Until it is finalized it is a draft, and **a
+draft's lines are not the bill**: its metered quantities are fixed when it is
+created and recomputed at finalization (probe P2), so never read a draft in the
+dashboard to decide anything. Usage that reaches Stripe while the invoice is a
+draft is on it once it is final; usage after that is on no invoice.
+
+The nightly step (switch on OR off; this is what S8 PR 2 adds, and until that
+PR is deployed it compares the meter only and returns at once with the switch
+off) therefore waits for the final invoice: a
+draft is read again every tick and judged the night it is final. It then
+compares the invoice's billed quantity for each meter (the sum of that
+meter's tier lines) with BIS's own count over the invoice's exact usage period,
+in seconds. If the invoice bills less than BIS settled, the row is
+`invoice_short` and a usage-mismatch alert shows on the Billing card and the
+agency banner. A `stripe_over` or `stripe_under` on a closed period (the row's
+`window_end` is before the account's current period started) is the meter
+comparison and is worked as in 9.9.
+
+**Billing an `invoice_short` shortfall** (an owner decision, by hand; BIS does
+not do it): the shortfall is the units BIS counted that the invoice does not
+bill (`bis_settled - stripe_total` on the row), priced as the client's plan
+would have priced them. Price the two counts and take the difference: the plan's
+allowance is free, every unit after it costs the plan's overage rate, so
+`cost(BIS count) - cost(invoice count)`. The probe's numbers: allowance 10 and
+10 cents a minute, BIS 40, invoice 30: $3.00 - $2.00 = $1.00 (a final invoice
+that did include the late usage billed $103.85 against $102.85). If the invoice
+count was still inside the allowance, the difference may be less, or $0. In
+Stripe, add that amount as one invoice item (description naming the meter and
+period) to the client's NEXT invoice, or send a separate invoice. If the
+difference is under a dollar or two and not worth explaining, accepting the loss
+is also allowed; write the decision on the account's record. Never bill from a
+`stripe_over` row.
 
 ### 9.11 A held row from a closed period (G15)
 
@@ -1064,26 +1123,31 @@ Each event carries the time the fact happened; for a call, that is when the
 call ended. So on an ordinary day, a call or text in a period's last minutes
 reaches Stripe within about 15 minutes, inside the 60.
 
-**Open item (S8, found 2026-11-26, not fixed): usage from a period's last
-hour can miss that period's invoice.** It misses whenever it does not reach
-Stripe within 60 minutes of the period end. That happens when:
-- Stripe fails for that long. A tick stops at a Stripe failure, and a row
-  Stripe refuses holds back the rest of its account's rows to the next tick.
-- One or more ticks do not run (a missed or failed cron).
-- More than 200 rows are waiting, so the newest wait for later ticks.
-- Stripe has not finished processing an event sent minutes before the
-  invoice is finalized. Stripe processes a meter event after it accepts it.
-  This was seen once beside a plan change (B4 run 1, section 8), not at a
-  period end.
+**The open item, answered (2026-12-05; probes P1 and P2 on a Stripe TEST
+clock, stripe@22.6.2; design and detail in
+`docs/superpowers/plans/2026-12-05-billing-late-usage.md`).** Usage from a
+period's last hour misses that period's invoice whenever it does not reach
+Stripe before the invoice is finalized, which happens when Stripe or the cron
+is down for that long, when more than 200 rows are waiting, or when Stripe has
+not finished processing an event.
 
-Nothing catches this before the invoice is final. With `BILLING_ENFORCE`
-on, the nightly step checks a closed period once, after that night's 08:00
-UTC start, and only reports (9.10, `apps/web/src/lib/billing/nightly.ts`).
-By then the invoice is final. And that check compares BIS with the METER's
-total for the period (`listEventSummaries`, in `meterTotal`,
-`apps/web/src/lib/billing/stripe-gateway.ts`), not with the invoice. A late
-event that Stripe accepted counts in that total **(assumption: the total
-counts an event by its own time, as the reconciliation already assumes)**,
-so the check reads `match` while the final invoice lacks it. With the switch
-off, nothing compares at all. What Stripe then does with a late event (bill
-it on the next invoice, or never) was not observed.
+| Probe | Date | By | Result |
+|---|---|---|---|
+| P1, a late event | 2026-12-05 | Claude (script) | Voice 30, texts 25, chats 8 on time: draft $102.85, finalized 3,600 seconds after creation, paid. A voice event of 10 with a timestamp inside the period, sent AFTER finalization, was **accepted without error**, counted in the meter summary (30 became 40), and the invoice stayed **$102.85** on re-reads. The NEXT period's invoice did not include it either. A late event lands **nowhere**: in the meter total and on no invoice. This is why the nightly meter comparison read `match` while the bill was short. |
+| P2, holding the invoice | 2026-12-05 | Claude (script) | `auto_advance: false` on the draft kept it a draft indefinitely (3 hours and 26 hours later; the subscription stayed `active`). A late event sent while it was held did not change the draft's lines, but after `finalizeInvoice` they read voice 30 over = $3.00, total $103.85: **usage that arrives while the invoice is a draft is on it once finalized.** A draft's lines are fixed at creation, not refreshed. Setting `automatically_finalizes_at` to period end + 6 hours (with `auto_advance: true`) made Stripe finalize and charge by itself at +6 hours, the late usage included. `auto_advance: false` is an unbounded hold (a broken BIS cron would stop a client's invoices forever), so BIS never uses it; the 48-hour grace (checklist step 4a) is the bounded form on Stripe's own timer. |
+| O4, the meter on an invoice line | 2026-12-05 | Claude (script) | **Holds.** Listing a cycle invoice's lines with `expand: ["data.pricing.price_details.price"]` returns every line's price as an object, never a bare id. Each metered line's `price.recurring.meter` is the meter id; base and proration-base lines have `meter: null` and are skipped. Without a plan change, every metered line's `period` equals the subscription item's period to the second, zero-quantity tier lines included. After a mid-period change, the old plan's proration lines run from the period start to the change and the new plan's from the change to the period end, so earliest start to latest end is still exactly the period, and the sums are right. The base line carries the NEXT period but has no meter. One test-clock difference: `invoices.list({created: {gte, lte}})` found nothing on a test clock (it appears to filter on real time, not clock time; ASSUMPTION), so a sandbox test of the invoice read must apply the window itself. On a live subscription real time and period time are the same (ASSUMPTION, not observed live). |
+
+Other things the probes showed, for whoever changes this next: a sandbox
+validates a meter event's timestamp against the TEST CLOCK, not the wall clock;
+Stripe's default finalization delay is 1 hour and is a setting (up to 72
+hours, per rule, dashboard only); if the live `invoice.created` webhook is not
+answered with 2xx, Stripe delays all automatic finalization by up to 72 hours,
+so BIS must never subscribe to it and answer non-2xx on purpose; meter summaries
+lagged by about a minute (18 to 20 polls of 3 seconds for the first event), so
+any hold must be far longer than a minute.
+
+**What still cannot be covered.** A late event is caught and reported, not
+prevented, and the dashboard setting is what makes it rare: with 48 hours, usage
+reaches Stripe late only if BIS or Stripe is down for roughly 20 hours or more
+around a period end (and usage already held past 20 hours is not sent for a
+closed period, 9.11). A longer outage than the grace is still `invoice_short`.

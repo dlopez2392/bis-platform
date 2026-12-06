@@ -20,6 +20,13 @@ describe("parseCaptureLead", () => {
     expect(out).toEqual({ fullName: "Ana", email: "", phone: "", need: "" });
   });
 
+  // Model switch PR 2b: a model that calls before it has a name must be able to leave the name OUT. With fullName
+  // required it filled it with a sentence the visitor typed ("Es para una boda en junio"), "Visitor" or "".
+  it("lets the model leave fullName out: only need is required (mutation: put fullName back in required -> FAILS)", () => {
+    expect(CAPTURE_LEAD_TOOL.function.parameters.required).toEqual(["need"]);
+    expect(Object.keys(CAPTURE_LEAD_TOOL.function.parameters.properties)).toEqual(["fullName", "email", "phone", "need"]);
+  });
+
   it("offers exactly one tool, and it is not booking", () => {
     expect(CAPTURE_LEAD_TOOL.function.name).toBe("capture_lead");
     expect(JSON.stringify(CAPTURE_LEAD_TOOL)).not.toContain("book");

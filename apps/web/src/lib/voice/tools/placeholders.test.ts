@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   isPlaceholderValue, isPlaceholderName, isPlaceholderContact, isFillerBestTime, stripPlaceholderSegments,
   nameTakenFromEmail, sanitizeLeadFields, capturePhoneLead, messageBody, bookingName, sanitizeWebLead, droppedNote,
-  withDroppedNote,
+  withDroppedNote, isSentenceNotName, SENTENCE_WORDS,
 } from "./placeholders";
 
 // S-47b v3 (corpus run 2): placeholder values never get stored, on every account. Each table row is one pattern;
@@ -75,6 +75,48 @@ describe("\"unknown\" / \"desconocido(a)\" are real answers, kept inside what wa
 describe("isPlaceholderName: a stand-in instead of a name", () => {
   it.each([...GENERIC_STRIP, ...NAME_ONLY_STRIP, ...NAME_ONLY_MULTIWORD])("strips %j", (v) => { expect(isPlaceholderName(v)).toBe(true); });
   it.each([...NAME_KEEP, ...NAME_KEEP_MULTIWORD])("keeps %j", (v) => { expect(isPlaceholderName(v)).toBe(false); });
+});
+
+// The web-chat corpus on gpt-6-luna (PR #415): "Visitor" (events item 22, run 3) and her licence number
+// "30481726" (insurance item 16, run 1) were filed as names. Each row below fails by name when its pattern goes.
+describe("isPlaceholderName: a website visitor stand-in is no name", () => {
+  it.each([
+    ["visitor", "Visitor"], ["visitor", "VISITOR."], ["visitor", "\"visitor\""],
+    ["visitante", "Visitante"], ["visitante", "(visitante)"],
+    ["website visitor", "Website visitor"], ["website visitor", "'Website Visitor.'"],
+    ["visitante del sitio", "Visitante del sitio"], ["visitante del sitio", "«VISITANTE DEL SITIO»"],
+  ])("strips the %s stand-in written %j", (_stand, v) => { expect(isPlaceholderName(v)).toBe(true); });
+  it.each(["Visitor Center LLC", "Ana Visitante", "Visitante Ortiz", "Website Visitor Analytics Inc"])(
+    "keeps %j (contains the word, is not it, whole)", (v) => { expect(isPlaceholderName(v)).toBe(false); });
+  it("the website chat files no lead named \"Visitor\"", () => {
+    const lead = { fullName: "Visitor", email: "v@example.com", phone: "", need: "Event: boda." };
+    expect(sanitizeWebLead(lead, ["v@example.com"]).lead).toBeNull();
+  });
+});
+
+describe("isPlaceholderName: a value with no letter at all is no name", () => {
+  it.each(["30481726", "956-555-0122", "(956) 555-0122", "+1 956 555 0122", "---", "#1", "12345."])(
+    "strips %j", (v) => { expect(isPlaceholderName(v)).toBe(true); });
+  it.each(["Jose 2nd", "Juan 3", "Ana", "Ñ", "李", "O'Brien-Smith"])(
+    "keeps %j (has a letter)", (v) => { expect(isPlaceholderName(v)).toBe(false); });
+  it("keeps the empty value out of it: callers judge empty as missing, not as a placeholder", () => {
+    expect(isPlaceholderName("")).toBe(false);
+    expect(isPlaceholderName("   ")).toBe(false);
+  });
+  it("the website chat files no lead named by a licence number: the 'unusable' path, with the note", () => {
+    const lead = { fullName: "30481726", email: "ana@example.com", phone: "", need: "Quote: auto." };
+    expect(sanitizeWebLead(lead, ["my licence is 30481726", "ana@example.com"]))
+      .toEqual({ lead: null, dropped: [{ field: "fullName", value: "30481726", why: "placeholder" }] });
+  });
+  it("the phone capture_lead treats a phone-shaped name as missing", () => {
+    const r = capturePhoneLead({ fullName: "956-555-0122", need: "roof quote" }, null);
+    expect(r.result).toMatchObject({ ok: false, missing: ["fullName"] });
+    expect(r.fields.fullName).toBeUndefined();
+  });
+  it("book_appointment's name: digits only is no name", () => {
+    expect(bookingName("30481726")).toEqual({ name: "", dropped: [{ field: "name", value: "30481726", why: "placeholder" }] });
+    expect(bookingName("Juan 3")).toEqual({ name: "Juan 3", dropped: [] });
+  });
 });
 
 describe("isFillerBestTime: 'any time' ONLY as a filler best time", () => {
@@ -300,3 +342,116 @@ describe("sanitizeWebLead: the website chat's capture_lead", () => {
     expect(sanitizeWebLead(lead, said)).toEqual({ lead, dropped: [] });
   });
 });
+
+// Model switch PR 2b (the web corpus on gpt-6-luna, events 06 r1/r2 and 08 r2): asked for a name, the visitor answered
+// with something else and the model filed THAT sentence as fullName. Fix round 1: two tiers, so a real name with one
+// ambiguous word ("Nguyen The Anh", "Henk ten Have") is recorded on the first call, and an escape, so no real person
+// is refused forever (the live route replays no tool results, so the model re-sends the same name).
+describe("isSentenceNotName: something else they said, filed as a name (web only)", () => {
+  it.each([
+    "Es para una boda en junio", "Es para una boda en junio.", "Es que ya tengo todo listo", "ES QUE YA TENGO TODO LISTO",
+    "It is for a wedding", "It's for a wedding in June", "Is this the right place?",
+    "Necesito una cotización", "Quiero saber cuánto cuesta", "I need a quote", "Looking for a DJ", "Thanks",
+  ])("refuses %j", (v) => { expect(isSentenceNotName(v)).toBe(true); });
+  // The reviewer's 18, each with ONE ambiguous word: accepted on the first call (mutation: every weak word refuses on
+  // one hit -> FAILS).
+  it.each([
+    "Nguyen The Anh", "Nguyen The Vinh", "Anne The", "Ton That Tung", "Ton That Thien", "Nguyen Thi Que", "Que Tran",
+    "Henk ten Have", "Jan ten Have", "Alberto Lista", "María Lista", "Nicolas About", "Tom With", "Lars From",
+    "Soy Kim", "Para Santos", "Ali Has", "Hans Was",
+  ])("accepts the real name %j (one ambiguous word)", (v) => { expect(isSentenceNotName(v)).toBe(false); });
+  it.each([
+    "María de los Ángeles Treviño de la Garza", "José Luis Hernández García", "Ana María", "Ana", "Juan",
+    "Pedro del Río", "Ludwig van Beethoven", "Patrick McDonald", "Mc Allen", "Juan Ortega y Gasset",
+    "Úna O'Brien", "Kim Jong Un", "Nguyễn Thế Anh", "Lai En", "Pero Perić", "Esta Ramírez", "Do Van Le",
+    "Mi-Rae Son", "Nada Hassan", "Are Hansen", "You Wei", "Jean-Luc de la Fontaine", "ana garcia", "Para", "Have",
+  ])("accepts the real name %j", (v) => { expect(isSentenceNotName(v)).toBe(false); });
+});
+
+/** The value with every token that IS `word` (case and accents off) taken out. */
+const without = (value: string, word: string) => value.split(" ")
+  .filter((t) => t.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^a-z]/g, "") !== word).join(" ");
+
+// Fix round 1, finding 4: every word on the list is load-bearing. A STRONG word refuses on its own; a WEAK word is
+// proven by a value with exactly two weak words, so taking either out of the list lets the value through.
+describe("the name-shape lists, one row per word (mutation: remove any word -> its row FAILS)", () => {
+  const STRONG_ROWS: Array<[string, string]> = [
+    ["necesito", "Necesito una cotización"], ["necesitamos", "Necesitamos un DJ"], ["quiero", "Quiero saber precios"],
+    ["queremos", "Queremos reservar en junio"], ["quisiera", "Quisiera una cotización"], ["tengo", "Ya tengo todo listo"],
+    ["tenemos", "Tenemos 200 invitados"], ["estoy", "Estoy buscando salón"], ["estamos", "Estamos planeando una boda"],
+    ["busco", "Busco un salón"], ["buscamos", "Buscamos fotógrafo"], ["llamo", "Me llamo Ana"],
+    ["gustaria", "Me gustaría reservar"], ["gracias", "Muchas gracias"], ["puedo", "¿Puedo reservar?"],
+    ["need", "I need a quote"], ["want", "I want to book"], ["thanks", "Thanks so much"], ["thank", "Thank you"],
+    ["hello", "Hello there"], ["please", "Call me please"], ["looking", "Looking for a DJ"],
+  ];
+  const WEAK_ROWS: Array<[string, string]> = [
+    ["es", "Es para una boda"], ["para", "Es para una boda"], ["que", "Es que no sé"], ["tiene", "¿Tiene fechas para junio?"],
+    ["tienen", "¿Tienen algo disponible?"], ["algo", "¿Tienen algo disponible?"], ["listo", "Todo listo para la boda"],
+    ["lista", "La lista es larga"], ["cuanto", "¿Cuánto es?"], ["cuanta", "¿Cuánta gente es el máximo?"],
+    ["cuantos", "¿Cuántos invitados para la boda?"], ["cuando", "¿Cuándo es la fecha?"], ["donde", "¿Dónde es el salón?"],
+    ["soy", "Soy la novia, es en junio"], ["puede", "¿Se puede para junio?"], ["pueden", "¿Pueden para el sábado?"],
+    ["tambien", "También para fotos"], ["ahora", "Ahora no es buen momento"], ["aqui", "Es aquí en Brownsville"],
+    ["eso", "Eso es todo"], ["esto", "Esto es caro"], ["porque", "Porque es urgente"],
+    ["is", "It is urgent"], ["it", "It is urgent"], ["was", "It was booked already"], ["were", "We were at the expo"],
+    ["the", "A quote for the patio"], ["for", "A quote for the patio"], ["with", "Help with the roof"],
+    ["from", "Calling from the shop"], ["this", "This weekend is fine"], ["that", "That is all"],
+    ["have", "Do you have this Saturday?"], ["has", "My wife has the details"], ["had", "We had a leak in the attic"],
+    ["about", "Asking about the price"], ["would", "Would Saturday work for you"], ["could", "Could you come this week"],
+    ["should", "Should I bring the plans"], ["what", "What does the patio cost"], ["when", "When does the shop open"],
+    ["where", "Where do I send the photos"], ["which", "Which day works for you"], ["there", "Is there parking"],
+    ["your", "Your ad was great"], ["our", "Our roof is leaking"], ["its", "Its for a wedding"],
+  ];
+  it("the rows cover the lists exactly, no word without a row and no row without a word", () => {
+    expect([...SENTENCE_WORDS.strong].sort()).toEqual(STRONG_ROWS.map(([w]) => w).sort());
+    expect([...SENTENCE_WORDS.weak].sort()).toEqual(WEAK_ROWS.map(([w]) => w).sort());
+  });
+  it.each(STRONG_ROWS)("STRONG %j refuses %j alone, and without it the value goes through", (word, value) => {
+    expect(isSentenceNotName(value)).toBe(true);
+    expect(isSentenceNotName(without(value, word))).toBe(false);
+  });
+  it.each(WEAK_ROWS)("WEAK %j: %j refuses on two weak words, and without it the value goes through", (word, value) => {
+    expect(isSentenceNotName(value)).toBe(true);
+    expect(isSentenceNotName(without(value, word))).toBe(false);
+  });
+});
+
+describe("sanitizeWebLead: a refused name yields once the visitor typed it, alone, twice (fix round 1, finding 2)", () => {
+  const lead = (fullName: string) => ({ fullName, email: "", phone: "956-555-0199", need: "Event: boda." });
+  it("a real name the shape check refuses ('Nguyen The Que': the, que) is refused when typed once", () => {
+    expect(isSentenceNotName("Nguyen The Que")).toBe(true);
+    expect(sanitizeWebLead(lead("Nguyen The Que"), ["Hola", "Nguyen The Que"]).lead).toBeNull();
+  });
+  it("and recorded once the visitor typed it in two separate messages, accents and case aside (mutation: the escape never yields -> FAILS)", () => {
+    expect(sanitizeWebLead(lead("Nguyen The Que"), ["Hola", "Nguyễn Thế Quế", "nguyen the que."]))
+      .toEqual({ lead: lead("Nguyen The Que"), dropped: [] });
+  });
+  it("one message holding it twice is still once (mutation: the escape yields on a value typed once -> FAILS)", () => {
+    expect(sanitizeWebLead(lead("Nguyen The Que"), ["Nguyen The Que", "Hola"]).lead).toBeNull();
+    expect(sanitizeWebLead(lead("Nguyen The Que"), ["Nguyen The Que. Nguyen The Que", "Hola"]).lead).toBeNull();
+  });
+  it.each(["Es para una boda en junio", "Es que ya tengo todo listo"])(
+    "the corpus sentence %j, typed once, stays refused", (v) => {
+      expect(sanitizeWebLead(lead(v), ["¿Hacen bodas?", `${v}.`]))
+        .toEqual({ lead: null, dropped: [{ field: "fullName", value: v, why: "not_a_name" }] });
+    });
+  it("the escape is for the shape check only: a placeholder typed twice is still no name", () => {
+    expect(sanitizeWebLead(lead("Visitor"), ["Visitor", "Visitor"]).lead).toBeNull();
+  });
+  it("the model hears that it was something else they said, and to ask", () => {
+    expect(droppedNote([{ field: "fullName", value: "Es que ya tengo todo listo", why: "not_a_name" }], "web")).toBe(
+      `Left out of the record, because a record holds only what they said: fullName "Es que ya tengo todo listo" (something else they said, not their name). If you need any of it, ask them; never fill it in yourself.`,
+    );
+  });
+});
+
+describe("the name-shape check is web only (fix round 1, finding 5)", () => {
+  it("the phone capture_lead keeps a sentence-shaped name (isPlaceholderName is unchanged by it)", () => {
+    expect(isPlaceholderName("Es para una boda en junio")).toBe(false);
+    expect(capturePhoneLead({ fullName: "Es que ya tengo todo listo", need: "Event: boda." }, null).result).toEqual({ ok: true });
+  });
+  it("book_appointment's name keeps a sentence-shaped name (mutation: apply the check to bookingName -> FAILS)", () => {
+    expect(bookingName("Es para una boda en junio")).toEqual({ name: "Es para una boda en junio", dropped: [] });
+    expect(bookingName("Necesito una cotización")).toEqual({ name: "Necesito una cotización", dropped: [] });
+  });
+});
+

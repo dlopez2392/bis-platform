@@ -12,7 +12,7 @@
 // stub (modules/corpus-lib.ts, run by tsx with no alias resolution) all import THIS file, so the corpus
 // shows what the live code does.
 
-export type DroppedWhy = "placeholder" | "filler" | "email_name";
+export type DroppedWhy = "placeholder" | "filler" | "email_name" | "not_a_name";
 export type Dropped = { field: string; value: string; why: DroppedWhy };
 
 /** Lower case, accents off, one space, no wrapping quotes or trailing punctuation. */
@@ -38,6 +38,9 @@ const NAME_STANDINS = new Set([
   "user", "guest", "customer", "cliente", "caller",
   "unknown caller", "no name", "not provided", "sin nombre", "no proporcionado", "no dio su nombre",
   "anonymous", "anonimo",
+  // The website chat's own (corpus on gpt-6-luna, PR #415: "Visitor", events item 22). "Visitor Center LLC" and
+  // "Ana Visitante" are not equal to any of these, so they are never touched.
+  "visitor", "visitante", "website visitor", "visitante del sitio",
 ]);
 /** "Any time" as a best time is a filler, not a time they gave (only ever judged as a best time, and only where
  *  what they said is known and never mentions it: review M-4). */
@@ -50,10 +53,62 @@ const keyOf = (s: string) => norm(s).replace(/[^a-z]/g, "");
 export function isPlaceholderValue(value: string): boolean {
   return GENERIC.has(norm(value));
 }
+/** A name has at least one letter, in any script. One with none ("30481726", her licence number, insurance item
+ *  16 of the same corpus; "956-555-0122") is something else they said, filed in the name's place. It reports as
+ *  "placeholder", reusing the existing reason on purpose: the action is the same (no name; ask for it), and a
+ *  new reason would be new model-facing copy. Empty is NOT judged here: every caller treats empty as missing
+ *  before it asks. */
+const hasNoLetter = (v: string) => v !== "" && !/\p{L}/u.test(v);
+
 export function isPlaceholderName(value: string): boolean {
   const v = norm(value);
-  return GENERIC.has(v) || UNKNOWN.has(v) || NAME_STANDINS.has(v);
+  return GENERIC.has(v) || UNKNOWN.has(v) || NAME_STANDINS.has(v) || hasNoLetter(v);
 }
+/**
+ * Model switch PR 2b (the web corpus on gpt-6-luna, events 06 r1/r2 and 08 r2): asked for a name, the visitor answered
+ * with something else ("Es para una boda en junio.", "Es que ya tengo todo listo") and the model filed THAT as fullName.
+ *
+ * The rule, two tiers (fix round 1: one tier refused 64 of 137 real names, "Nguyen The Anh" and "Henk ten Have" among
+ * them). A STRONG word is a first-person verb or a courtesy that is never part of a name: one, as a whole word, refuses.
+ * A WEAK word is one a sentence carries and a name only rarely does ("The" is Vietnamese Thế, "Que" is Quế, "Have" is
+ * Dutch, "Lista", "Soy" and "Para" are surnames): it takes two DIFFERENT weak words to refuse. Compared with case and
+ * accents off, so "Cuánto" and "cuanto" are one word.
+ *
+ * Left OFF on purpose, because they are common names or name parts: the particles (de, del, la, las, los, y, van, von,
+ * da, do, dos, du, le, mc, al, el, ten), and un (Kim Jong Un), en (Lai En), una (Úna), pero (Pero), esta (Esta), nada
+ * (Nada), are (Are), you (You), my, mi, ya, son, an, con, como, hay, can, will, may, so, how, hi, am, a, i, me, we.
+ * Known misses, accepted: a fragment of nouns and at most one weak word ("Boda en junio", "Fiesta", "Soy Ana").
+ *
+ * The escape (sanitizeWebLead): a refused value is recorded once the visitor has typed exactly it, as a whole message,
+ * in two separate messages. The live route replays no tool results, so without it a real name the rule refuses would be
+ * re-sent and refused on every turn until the cap. WEB ONLY: the phone's isPlaceholderName and bookingName never call it.
+ */
+export const SENTENCE_WORDS = {
+  strong: new Set([
+    "necesito", "necesitamos", "quiero", "queremos", "quisiera", "tengo", "tenemos", "estoy", "estamos", "busco",
+    "buscamos", "llamo", "gustaria", "gracias", "puedo",
+    "need", "want", "thanks", "thank", "hello", "please", "looking",
+  ]),
+  weak: new Set([
+    "es", "para", "que", "tiene", "tienen", "algo", "listo", "lista", "cuanto", "cuanta", "cuantos", "cuando", "donde",
+    "soy", "puede", "pueden", "tambien", "ahora", "aqui", "eso", "esto", "porque",
+    "is", "it", "was", "were", "the", "for", "with", "from", "this", "that", "have", "has", "had", "about", "would",
+    "could", "should", "what", "when", "where", "which", "there", "your", "our", "its",
+  ]),
+} as const;
+/** Lower case, accents off, letters only: the words of a value, in order. */
+const wordsOf = (value: string) => norm(value).split(/[^\p{L}]+/u).filter(Boolean);
+export function isSentenceNotName(value: string): boolean {
+  const words = wordsOf(value);
+  if (words.some((w) => SENTENCE_WORDS.strong.has(w))) return true;
+  return new Set(words.filter((w) => SENTENCE_WORDS.weak.has(w))).size >= 2;
+}
+/** The escape: the visitor typed exactly this value (case, accents and punctuation aside) as two separate messages. */
+function typedAloneTwice(value: string, said: readonly string[]): boolean {
+  const key = wordsOf(value).join(" ");
+  return key !== "" && said.filter((t) => wordsOf(t).join(" ") === key).length >= 2;
+}
+
 /** A whole phone number or email value that is no contact at all. */
 export function isPlaceholderContact(value: string): boolean {
   const v = norm(value);
@@ -168,6 +223,7 @@ const WHY: Record<DroppedWhy, string> = {
   placeholder: "a placeholder, not something they said",
   filler: "a filler they never said; record a best time only if they give one",
   email_name: "taken from their email address; they never said it",
+  not_a_name: "something else they said, not their name",
 };
 
 /** Model-facing: what was dropped and why, so she asks instead of guessing. Undefined when nothing was. */
@@ -221,11 +277,12 @@ type WebLead = { fullName: string; email: string; phone: string; need: string };
 /**
  * The website chat's capture_lead, after parseCaptureLead. `said` is every line the visitor typed, this turn's
  * included (the route has all of them, so the name-from-email check runs here; see the task report for why the
- * phone does not run it). A dropped name means no lead: the route's existing "unusable" path.
+ * phone does not run it). A dropped name means no lead: the route's "needs_name" path (web-capture.ts).
  */
 export function sanitizeWebLead(lead: WebLead, said: readonly string[]): { lead: WebLead | null; dropped: Dropped[] } {
   const dropped: Dropped[] = [];
   if (isPlaceholderName(lead.fullName)) return { lead: null, dropped: [{ field: "fullName", value: lead.fullName, why: "placeholder" }] };
+  if (isSentenceNotName(lead.fullName) && !typedAloneTwice(lead.fullName, said)) return { lead: null, dropped: [{ field: "fullName", value: lead.fullName, why: "not_a_name" }] };
   if (nameTakenFromEmail(lead.fullName, lead.email, said)) return { lead: null, dropped: [{ field: "fullName", value: lead.fullName, why: "email_name" }] };
   const contact = (field: "email" | "phone") => {
     if (lead[field] && isPlaceholderContact(lead[field])) { dropped.push({ field, value: lead[field], why: "placeholder" }); return ""; }
