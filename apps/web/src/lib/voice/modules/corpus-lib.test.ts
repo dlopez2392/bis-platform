@@ -10,7 +10,8 @@ import {
 } from "./corpus-lib";
 import { CAPTURE_LEAD_TOOL, parseCaptureLead } from "../../concierge/prompt";
 import { leadHasContact } from "../../concierge/lead";
-import { capturePhoneLead, droppedNote } from "../tools/placeholders";
+import { capturePhoneLead, droppedNote, withDroppedNote } from "../tools/placeholders";
+import { decideWebCapture, webCaptureResult } from "../tools/web-capture";
 import { NOT_CONFIRMED_YET, BOOK_ASK_WHOSE, LEAD_ASK_WHOSE } from "../identity/results";
 import { buildSystemPrompt } from "../system-prompt";
 
@@ -149,30 +150,50 @@ describe("promptInputFor / toolsFor: the real input and tools of each medium", (
 describe("stubToolResult: every tool answers ok, except the live refusals a corpus item can trigger", () => {
   const PHONE = { medium: "phone", timezone: "America/Chicago" } as const;
   const WEB = { medium: "web", timezone: "America/Chicago" } as const;
-  /** Typed out from captureResult("needs_contact"), api/concierge/[publicId]/turn/route.ts. */
-  const NEEDS_CONTACT = "Not recorded yet: the team needs an email address or a phone number to reach them. Ask the visitor for one, then call capture_lead again with it. If they would rather not give one, nothing is recorded; do not say the team will follow up.";
+  /** The live route's own answers (lib/voice/tools/web-capture.ts), imported rather than typed out: the route and the
+   *  stub both call webCaptureResult, so the two cannot drift (this replaced two tests that read route.ts as text). */
+  const NEEDS_CONTACT = webCaptureResult("needs_contact").error;
+  const UNUSABLE = webCaptureResult("needs_name").error;
 
   it("web capture_lead with a name but neither a phone nor an email -> the live needs-contact refusal, word for word (mutation: always ok -> FAILS)", () => {
     expect(stubToolResult("capture_lead", { fullName: "Ana Ruiz", need: "Quote: auto." }, WEB)).toEqual({ ok: false, error: NEEDS_CONTACT });
     expect(stubToolResult("capture_lead", { fullName: "Ana Ruiz", email: " ", phone: "", need: "Quote: auto." }, WEB))
       .toEqual({ ok: false, error: NEEDS_CONTACT });
   });
-  it("the needs-contact literal is still the live route's own (drift guard: edit the route's text -> FAILS)", () => {
-    const route = readFileSync(path.resolve(__dirname, "../../../app/api/concierge/[publicId]/turn/route.ts"), "utf8");
-    expect(route).toContain(`case "needs_contact":\n      return { ok: false, error: ${JSON.stringify(NEEDS_CONTACT)} };`);
-  });
-  /** Typed out from captureResult("unusable"): parseCaptureLead returns null with no fullName, and the route files nothing. */
-  const UNUSABLE = "Not recorded: their name is missing. Ask for it.";
-  it("web capture_lead with no name (blank, or the key missing) -> the live unusable refusal, even with a valid phone (v2; mutation: drop the null-lead branch -> FAILS)", () => {
+  it("web capture_lead with no name (blank, or the key missing) -> the live ask-for-the-name refusal, even with a valid phone (v2; mutation: drop the null-lead branch -> FAILS)", () => {
     expect(stubToolResult("capture_lead", { phone: "956-555-0199", need: "Urgent: flooding." }, WEB)).toEqual({ ok: false, error: UNUSABLE });
     expect(stubToolResult("capture_lead", { fullName: "  ", email: "ana@example.com", need: "Quote: home." }, WEB)).toEqual({ ok: false, error: UNUSABLE });
     // The phone tool takes a free-form `fields` object and is not this refusal's: v3, it answers as registry.ts
     // does (capturePhoneLead), which is a missing-fields refusal, not ok (v2's stub said ok here, unlike live).
     expect(stubToolResult("capture_lead", { fields: { need: "Quote: auto." } }, PHONE)).toEqual({ ok: false, missing: ["fullName"] });
   });
-  it("the unusable literal is still the live route's own (drift guard: edit the route's text -> FAILS)", () => {
-    const route = readFileSync(path.resolve(__dirname, "../../../app/api/concierge/[publicId]/turn/route.ts"), "utf8");
-    expect(route).toContain(`case "unusable":\n      return { ok: false, error: ${JSON.stringify(UNUSABLE)} };`);
+  // Model switch PR 2b: the corpus's own failures (events 06 r1/r2, 08 r2, 22 r3, and the empty names), each answered
+  // as the live route answers it, so a re-run shows whether the model recovers by asking.
+  describe("web capture_lead: the stub answers what the route answers (both call decideWebCapture + webCaptureResult)", () => {
+    const SAID = ["Hola, ¿hacen bodas?", "Es para una boda en junio."];
+    const PARITY: Array<[string, Record<string, unknown>]> = [
+      ["the name left out", { phone: "956-555-0199", need: "Event: boda." }],
+      ["an empty name", { fullName: "", phone: "956-555-0199", need: "Event: boda." }],
+      ["a sentence as the name", { fullName: "Es para una boda en junio", phone: "956-555-0199", need: "Event: boda. Date: junio." }],
+      ["another sentence as the name", { fullName: "Es que ya tengo todo listo", email: "ana@example.com", need: "Event: boda." }],
+      ["a stand-in as the name", { fullName: "Visitor", phone: "956-555-0199", need: "Event: boda." }],
+      ["a real name, no contact", { fullName: "Ana", need: "Event: boda." }],
+    ];
+    it.each(PARITY)("%s (mutation: the stub ignores the name check -> FAILS)", (_n, a) => {
+      const d = decideWebCapture(JSON.stringify(a), SAID);
+      expect(d.outcome).not.toBe("ready");
+      if (d.outcome === "ready") return;
+      expect(stubToolResult("capture_lead", a, { ...WEB, said: SAID }))
+        .toEqual(withDroppedNote(webCaptureResult(d.outcome), d.dropped, "web"));
+    });
+    it("a sentence as the name: the ask-for-the-name answer and the note (mutation: the stub ignores the name check -> FAILS)", () => {
+      expect(stubToolResult("capture_lead", { fullName: "Es para una boda en junio", phone: "956-555-0199", need: "Event: boda." }, { ...WEB, said: SAID }))
+        .toEqual({ ok: false, error: UNUSABLE, note: droppedNote([{ field: "fullName", value: "Es para una boda en junio", why: "not_a_name" }], "web") });
+    });
+    it("a long real name with a phone is ok", () => {
+      expect(stubToolResult("capture_lead", { fullName: "María de los Ángeles Treviño de la Garza", phone: "956-555-0199", need: "Event: boda." }, { ...WEB, said: ["Soy María de los Ángeles Treviño de la Garza"] }))
+        .toEqual({ ok: true });
+    });
   });
   it("the stub's needs-contact decision is the live leadHasContact's, case by case (parity with lib/concierge/lead.ts)", () => {
     const cases = [

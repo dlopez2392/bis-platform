@@ -164,6 +164,7 @@ import {
   CONCIERGE_MAX_TURNS, CONCIERGE_MAX_MESSAGE_CHARS, CONCIERGE_MAX_REPLY_TOKENS,
 } from "@/lib/concierge/guards";
 import { conciergeStrings } from "@/lib/concierge/strings";
+import { webCaptureResult } from "@/lib/voice/tools/web-capture";
 import { effectiveStatusOrUnknown } from "@/lib/business-status/status";
 import { gateRpc, type GateOver, type GateRpcCall } from "@/lib/ai/testing/open-gate";
 // The route imports the gateway lazily, inside the handler; loading it here keeps that cost out of the first
@@ -1277,9 +1278,38 @@ describe("POST /api/concierge/[publicId]/turn — the capture's result reaches t
     await laterTurn();
     expect(dbFns.createSubmission).not.toHaveBeenCalled();
     expect(toolResult()).toEqual({
-      ok: false, error: "Not recorded: their name is missing. Ask for it.",
+      ok: false, error: webCaptureResult("needs_name").error,
       note: `Left out of the record, because a record holds only what they said: fullName "User" (a placeholder, not something they said). If you need any of it, ask them; never fill it in yourself.`,
     });
+  });
+  // Model switch PR 2b (web corpus on gpt-6-luna, events 06 r1/r2): the visitor's answer filed as the name.
+  it("a sentence as the name files NOTHING, even with a valid phone; the model is told to ask for the name (mutation: skip the name-shape check -> FAILS)", async () => {
+    fetchMock
+      .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "Es para una boda en junio", phone: "9565550100", need: "Event: boda. Date: junio." }))
+      .mockResolvedValueOnce(modelReplies("¿Me da su nombre, por favor?"));
+    await laterTurn({ text: "Es para una boda en junio." });
+    expect(dbFns.createSubmission).not.toHaveBeenCalled();
+    expect(enrichMock).not.toHaveBeenCalled();
+    expect(toolResult()).toEqual({
+      ok: false, error: webCaptureResult("needs_name").error,
+      note: `Left out of the record, because a record holds only what they said: fullName "Es para una boda en junio" (something else they said, not their name). If you need any of it, ask them; never fill it in yourself.`,
+    });
+  });
+  it("the name left out (the schema allows it now) with a valid phone files NOTHING and asks for the name", async () => {
+    fetchMock
+      .mockResolvedValueOnce(modelCallsCaptureLead({ phone: "9565550100", need: "Event: boda." }))
+      .mockResolvedValueOnce(modelReplies("¿Me da su nombre, por favor?"));
+    await laterTurn();
+    expect(dbFns.createSubmission).not.toHaveBeenCalled();
+    expect(toolResult()).toEqual(webCaptureResult("needs_name"));
+  });
+  it("a long real name with particles and a phone files, the name whole (mutation: refuse 4+ words -> FAILS)", async () => {
+    fetchMock
+      .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "María de los Ángeles Treviño de la Garza", phone: "9565550100", need: "Event: boda." }))
+      .mockResolvedValueOnce(modelReplies("Gracias, María."));
+    await laterTurn({ text: "Soy María de los Ángeles Treviño de la Garza, 9565550100" });
+    expect(dbFns.createSubmission).toHaveBeenCalledTimes(1);
+    expect(toolResult()).toMatchObject({ ok: true });
   });
   it("a name taken only from the email address files NOTHING; the visitor's own address does not count as saying it", async () => {
     dbFns.getConciergeConversation.mockResolvedValue({ ...CONVERSATION, transcript: [{ role: "visitor", text: "¿Más o menos cuánto cuesta asegurar mi casa?", at: "" }] });

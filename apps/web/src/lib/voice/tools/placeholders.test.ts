@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   isPlaceholderValue, isPlaceholderName, isPlaceholderContact, isFillerBestTime, stripPlaceholderSegments,
   nameTakenFromEmail, sanitizeLeadFields, capturePhoneLead, messageBody, bookingName, sanitizeWebLead, droppedNote,
-  withDroppedNote,
+  withDroppedNote, isSentenceNotName,
 } from "./placeholders";
 
 // S-47b v3 (corpus run 2): placeholder values never get stored, on every account. Each table row is one pattern;
@@ -340,5 +340,36 @@ describe("sanitizeWebLead: the website chat's capture_lead", () => {
   it("a clean lead passes through unchanged", () => {
     const lead = { fullName: "Diana", email: "diana@example.com", phone: "", need: "Quote: auto." };
     expect(sanitizeWebLead(lead, said)).toEqual({ lead, dropped: [] });
+  });
+});
+
+// Model switch PR 2b (the web corpus on gpt-6-luna, events 06 r1/r2 and 08 r2): asked for a name, the visitor answered
+// with something else and the model filed THAT sentence as fullName. A name never carries a word only a sentence
+// carries (a verb, a conjunction, a question word); the particles names do carry are never on that list.
+describe("isSentenceNotName: something else they said, filed as a name (web only)", () => {
+  it.each([
+    "Es para una boda en junio", "Es para una boda en junio.", "Es que ya tengo todo listo",
+    "ES QUE YA TENGO TODO LISTO", "Necesito una cotización", "Quiero saber cuánto cuesta", "Soy Ana",
+    "It's for a wedding in June", "I need a quote", "Looking for a DJ", "Thanks", "Is this the right place?",
+  ])("refuses %j", (v) => { expect(isSentenceNotName(v)).toBe(true); });
+  it.each([
+    "María de los Ángeles Treviño de la Garza", "José Luis Hernández García", "Ana María", "Ana", "Juan",
+    "Pedro del Río", "Ludwig van Beethoven", "Patrick McDonald", "Mc Allen", "Juan Ortega y Gasset",
+    "Úna O'Brien", "Kim Jong Un", "Nguyễn Thế Anh", "Lai En", "Pero Perić", "Esta Ramírez", "Do Van Le",
+    "Mi-Rae Son", "Nada Hassan", "Are Hansen", "You Wei", "Jean-Luc de la Fontaine", "ana garcia",
+  ])("accepts the real name %j", (v) => { expect(isSentenceNotName(v)).toBe(false); });
+  it("is not a placeholder check: the phone and the booking feed's isPlaceholderName are unchanged by it", () => {
+    expect(isPlaceholderName("Es para una boda en junio")).toBe(false);
+    expect(capturePhoneLead({ fullName: "Es que ya tengo todo listo", need: "Event: boda." }, null).result).toEqual({ ok: true });
+  });
+  it("the website chat files no lead named by a sentence: no lead, and the note says why (mutation: skip the check -> FAILS)", () => {
+    const lead = { fullName: "Es para una boda en junio", email: "", phone: "956-555-0199", need: "Event: boda." };
+    expect(sanitizeWebLead(lead, ["Es para una boda en junio."]))
+      .toEqual({ lead: null, dropped: [{ field: "fullName", value: "Es para una boda en junio", why: "not_a_name" }] });
+  });
+  it("the model hears that it was something else they said, and to ask", () => {
+    expect(droppedNote([{ field: "fullName", value: "Es que ya tengo todo listo", why: "not_a_name" }], "web")).toBe(
+      `Left out of the record, because a record holds only what they said: fullName "Es que ya tengo todo listo" (something else they said, not their name). If you need any of it, ask them; never fill it in yourself.`,
+    );
   });
 });

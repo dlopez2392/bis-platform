@@ -80,18 +80,21 @@ export const CUSTOMER_TOOL_SPECS = [
   { ...CAPTURE_LEAD, variants: {
     // The web chat's capture_lead (lib/concierge/prompt.ts CAPTURE_LEAD_TOOL): FLAT fields, not the phone's `fields`
     // object. Merging the two would change what both models are asked to fill (plan §3.2), so they stay two contracts.
+    // Model switch PR 2b: fullName is NOT required. With it required, a model that called before it had a name filled
+    // it with something else the visitor typed ("Es para una boda en junio"), "Visitor" or "" (web corpus, gpt-6-luna).
+    // Left out, the route answers "ask for the name" and records nothing (lib/voice/tools/web-capture.ts).
     web: { audience: "customer", name: "capture_lead",
       description:
-        "Record who this visitor is so the business can get back to them. Call this as soon as they give a name AND either an email address or a phone number. Do not guess or invent any value.",
+        "Record who this visitor is so the business can get back to them. Call this as soon as they give a name AND either an email address or a phone number. Leave out any field they have not given you; never fill one with a guess, a placeholder or something else they said.",
       parameters: {
         type: "object",
         properties: {
-          fullName: { type: "string", description: "The visitor's name, as they gave it." },
+          fullName: { type: "string", description: "The visitor's name, as they gave it. Leave this out until they have told you their name." },
           email: { type: "string", description: "Their email address, if they gave one." },
           phone: { type: "string", description: "Their phone number, if they gave one. Digits as the visitor typed them; no country code unless they gave one." },
           need: { type: "string", description: "One sentence on what they are asking for." },
         },
-        required: ["fullName", "need"],
+        required: ["need"],
         additionalProperties: false,
       } },
   } },
