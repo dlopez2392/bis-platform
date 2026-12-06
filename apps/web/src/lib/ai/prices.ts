@@ -26,6 +26,7 @@ export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high";
  * - `api`: the endpoint. Chat Completions is the only path the provider has.
  * - `capField`: the one field that may carry the output cap; the other is refused.
  * - `reasoningEfforts`: the reasoning_effort values accepted; empty means the field is refused.
+ * - `reasoningEffortsWithTools`: the ones of those still accepted when the body carries `tools`.
  * - `reasoningEffortRequired`: omitting reasoning_effort is refused.
  * - `jsonMode`: response_format json_object is accepted.
  *
@@ -37,12 +38,13 @@ export type ModelRule = {
   api: "chat";
   capField: CapField;
   reasoningEfforts: readonly ReasoningEffort[];
+  reasoningEffortsWithTools: readonly ReasoningEffort[];
   reasoningEffortRequired: boolean;
   jsonMode: boolean;
 };
 export const MODEL_RULES: { readonly [M in PricedModel]: ModelRule } = {
-  "gpt-4o-mini": { api: "chat", capField: "max_tokens", reasoningEfforts: [], reasoningEffortRequired: false, jsonMode: true },
-  "gpt-6-luna": { api: "chat", capField: "max_completion_tokens", reasoningEfforts: ["none", "low"], reasoningEffortRequired: true, jsonMode: true },
+  "gpt-4o-mini": { api: "chat", capField: "max_tokens", reasoningEfforts: [], reasoningEffortsWithTools: [], reasoningEffortRequired: false, jsonMode: true },
+  "gpt-6-luna": { api: "chat", capField: "max_completion_tokens", reasoningEfforts: ["none", "low"], reasoningEffortsWithTools: ["none"], reasoningEffortRequired: true, jsonMode: true },
 };
 
 export function isPricedModel(model: string): model is PricedModel {
