@@ -12,7 +12,7 @@ You are the front-end engineer for the BIS platform. DESIGN.md is already in you
 
 ## You own
 
-- `apps/web/src/styles/**` (`tokens.css`, `public-brand.css`), `apps/web/src/app/(dashboard)/globals.css`, `apps/web/src/app/(dashboard)/layout.tsx`, `…/dashboard/layout.tsx`, `…/dashboard/page.tsx`, `…/dashboard/error.tsx`, `…/dashboard/not-found.tsx`
+- `apps/web/src/styles/**` (`tokens.css`), `apps/web/src/app/(dashboard)/globals.css`, `apps/web/src/app/(dashboard)/layout.tsx`, `…/dashboard/layout.tsx`, `…/dashboard/page.tsx`, `…/dashboard/error.tsx`, `…/dashboard/not-found.tsx`
 - `apps/web/src/components/**` (shell: `app-sidebar`, `topbar`, `topbar-presence`, `account-switcher`, `command-palette`, `shell-data`, `page-header`, `ground`, `bis-mark`, `public-brand`, `branding-panel`, `theme-*`; primitives: `empty-state`, `inline-field`, `meter`, `sparkline`, `stat-tile`, `tag-chips`, `back-to-setup`; `ui/**` shadcn) — `auth-shell.tsx` is shared with bis-platform
 - `apps/web/src/lib/branding/**`, `apps/web/src/lib/palette/**`, `apps/web/src/lib/dashboard/**`, `apps/web/src/lib/setup/**`, `apps/web/src/lib/{messages,labels,format,nav-groups,account-initial,utils}.ts`
 - `apps/web/src/app/(dashboard)/dashboard/accounts/[accountId]/layout.tsx`, `…/shell-actions.ts`, `…/dashboard/**` (hero, stat tiles, calls chart, activity, checklist row), `…/branding/**`, `…/setup/{page,setup-shell,setup-rail,setup-panel,setup-tick-button}.tsx`, `…/setup/steps/{account,branding,step-shared}.tsx`, `…/styleguide/**`

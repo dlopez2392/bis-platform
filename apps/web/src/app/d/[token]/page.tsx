@@ -8,7 +8,6 @@ import { loadPage, loadPageSafe } from "./data";
 import { CustomerUploadList } from "./customer-upload-list";
 import { DOCREQ_CSS } from "./docreq-css";
 import { docCopy } from "./copy";
-import "@/styles/public-brand.css";
 
 export const dynamic = "force-dynamic";
 

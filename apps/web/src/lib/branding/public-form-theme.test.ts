@@ -1,8 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
 import type { Branding } from "@bis/db";
+import { FORM_CSS } from "@/app/f/[publicId]/form-css";
+import { PUBLIC_BRAND_CSS } from "@/components/public-brand-css";
 import { contrastRatio, FORM_ACCENT_FALLBACK } from "./color";
 import { NEUTRAL_RAMPS } from "./neutral-ramps";
 import {
@@ -29,7 +28,7 @@ describe("publicFormTheme — what engages the theme", () => {
     const result = publicFormTheme(NONE, false);
     expect(result.themed).toBe(false);
     expect(result.darkCss).toBeNull();
-    // The CTA pair and nothing else: form.css's own fallbacks are what render,
+    // The CTA pair and nothing else: form-css.ts's own fallbacks are what render,
     // which is the compatibility promise for every account that has never
     // opened the branding panel.
     expect(Object.keys(result.style as object).sort())
@@ -255,7 +254,7 @@ describe("publicFormTheme — the validation error", () => {
 
   it("emits none for an unthemed form or a transparent embed", () => {
     // Both render on a surface this module does not own — the browser canvas
-    // or the host page — where form.css's literal is the honest answer.
+    // or the host page — where form-css.ts's literal is the honest answer.
     expect(publicFormTheme(NONE, false).style).not.toHaveProperty("--form-error");
     expect(publicFormTheme(branding({ brandNeutral: "warm", brandMode: "dark" }), true).style)
       .not.toHaveProperty("--form-error");
@@ -308,25 +307,26 @@ describe("serializeDeclarations", () => {
 // Two copies of one value in two languages — the module's answers and the
 // stylesheet's own fallbacks — with nothing crossing between them is exactly
 // how brand_type stayed inert through M4a. This is what crosses.
-describe("form.css fallbacks match the module's unthemed answers", () => {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const read = (rel: string) => readFileSync(path.join(here, rel), "utf8");
-  const formCss = read("../../app/f/[publicId]/form.css");
+describe("the form sheet's fallbacks match the module's unthemed answers", () => {
+  // The strings the pages actually send, not files read as text: both sheets
+  // are modules now (`form-css.ts`, `public-brand-css.ts`), carried inside the
+  // document so its first layout never waits on a stylesheet request.
+  const formCss = FORM_CSS;
   // P7 moved the brand header's rules — and with them their `--foreground`
-  // and `--font-sans` fallbacks — out of form.css into the shared
-  // public-brand.css that /b and the cancel page also read. Both files are
+  // and `--font-sans` fallbacks — out of the form sheet into the shared
+  // brand sheet that /b and the cancel page also read. Both are
   // checked, but SEPARATELY: concatenating them would let a token deleted
-  // from form.css still satisfy the "is read at all" check because the other
+  // from the form sheet still satisfy the "is read at all" check because the other
   // file happens to read it, which is how `.bis-form`'s own colour could go
   // missing and a dark tenant's form render UA-black on green tests.
-  const brandCss = read("../../styles/public-brand.css");
+  const brandCss = PUBLIC_BRAND_CSS;
   const css = formCss;
 
   it.each(Object.entries(FORM_CSS_FALLBACKS))(
     "%s falls back to the literal this page rendered before the theme existed", (token, expected) => {
       const uses = [...css.matchAll(new RegExp(`var\\(${token},\\s*([^)]+)\\)`, "g"))]
         .map((m) => m[1]!.trim());
-      expect(uses.length, `${token} is never read in form.css`).toBeGreaterThan(0);
+      expect(uses.length, `${token} is never read in the form sheet`).toBeGreaterThan(0);
       for (const used of uses) expect(used).toBe(expected);
     },
   );
@@ -342,10 +342,10 @@ describe("form.css fallbacks match the module's unthemed answers", () => {
   // The shared brand stylesheet, checked on its own terms: it reads only the
   // handful of tokens the header needs, so "every token appears" is the wrong
   // assertion for it. What must hold is that whatever it DOES read falls back
-  // to the same literal form.css would have — the two files render the same
+  // to the same literal form-css.ts would have — the two files render the same
   // unthemed page, and a third copy of these values is exactly the drift this
   // block exists to prevent.
-  it("public-brand.css reads at least one token, and every fallback it uses matches", () => {
+  it("the brand sheet reads at least one token, and every fallback it uses matches", () => {
     let found = 0;
     for (const [token, expected] of Object.entries(FORM_CSS_FALLBACKS)) {
       const uses = [...brandCss.matchAll(new RegExp(`var\\(${token},\\s*([^)]+)\\)`, "g"))]
@@ -355,7 +355,7 @@ describe("form.css fallbacks match the module's unthemed answers", () => {
     }
     // Guards the loop above from passing vacuously if the file is ever
     // rewritten to hard-code its values instead of reading tokens.
-    expect(found, "public-brand.css reads no theme tokens at all").toBeGreaterThan(0);
+    expect(found, "the brand sheet reads no theme tokens at all").toBeGreaterThan(0);
   });
 });
 

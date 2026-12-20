@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 /**
  * Shared by every tree's `not-found.tsx`/`error.tsx` that has no CSS file of
  * its own to declare `var(--token, fallback)` rules in (`/f`'s already does,
- * in `form.css` — this is the same pattern, for the trees that don't have
+ * in `form-css.ts` — this is the same pattern, for the trees that don't have
  * one: `/b` and `/c`).
  *
  * Every colour/radius is a `var()` reference, never a bare literal (F-102

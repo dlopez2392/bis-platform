@@ -25,7 +25,8 @@ const PUBLIC_SOURCES = [
   "b/[publicId]/cancel/[token]/page.tsx",
   "b/error.tsx",
   "b/branded-dead-end.tsx",
-  "f/[publicId]/form.css",
+  // The form's sheet is a module since 2026-12-20, carried in the document.
+  "f/[publicId]/form-css.ts",
   "f/[publicId]/form-page.tsx",
 ];
 
@@ -91,7 +92,7 @@ describe("public surface CSS", () => {
    * spelled wrong; this catches it left out.
    */
   it("gives every public control an explicit font", () => {
-    const css = readIfPresent("f/[publicId]/form.css");
+    const css = readIfPresent("f/[publicId]/form-css.ts");
     expect(css).not.toBeNull();
     // The text inputs share one rule with the textarea; the submit has its own.
     for (const selector of ['.bis-form input[type="text"]', ".bis-form-submit {"]) {

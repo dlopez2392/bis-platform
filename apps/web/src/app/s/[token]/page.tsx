@@ -8,7 +8,6 @@ import { DOCREQ_CSS } from "../../d/[token]/docreq-css";
 import { loadPage, loadPageSafe } from "./data";
 import { shareCopy } from "./copy";
 import { ShareDownload } from "./share-download";
-import "@/styles/public-brand.css";
 
 export const dynamic = "force-dynamic";
 

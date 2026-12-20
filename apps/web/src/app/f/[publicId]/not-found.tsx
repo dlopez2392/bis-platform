@@ -3,7 +3,6 @@
 import { useSearchParams } from "next/navigation";
 import { publicStrings, normalizeLocale } from "@/lib/forms/public-strings";
 import { usePublicLocaleDefault } from "@/components/public/locale-context";
-import "./form.css";
 
 /**
  * Colocated at `[publicId]`, which is what lets it replace the framework's
@@ -34,7 +33,7 @@ import "./form.css";
  * is what keeps the TEXT's own language attribute right even when an
  * override disagrees with the document default `<html lang>` carries.
  *
- * Colour and radius route entirely through the tokens `form.css` already
+ * Colour and radius route entirely through the tokens `form-css.ts` already
  * declares (`var(--form-error, …)`, `var(--foreground, …)` by way of
  * `.bis-form`) — `layout.tsx`'s themed wrapper sets those custom properties
  * when branded, which this component inherits for free; the literal

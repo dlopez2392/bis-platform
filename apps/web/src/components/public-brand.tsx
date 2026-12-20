@@ -1,3 +1,5 @@
+import { PUBLIC_BRAND_CSS } from "./public-brand-css";
+
 /**
  * The brand header above every public, customer-facing page — the lead form,
  * the booking page and the cancel page.
@@ -16,6 +18,11 @@
  * `--public-measure` to its own column width, because they differ (34rem for
  * the form, 480px for the booking flow). Hard-coding one would misalign two
  * of the three surfaces, which is the bug this component exists to fix.
+ *
+ * The header's rules travel WITH it: the `<style>` below has `href` and
+ * `precedence`, so React lifts it into `<head>`, emits it once however many
+ * headers a page draws, and leaves nothing in the row's own DOM. See
+ * `public-brand-css.ts` for why it is not a linked stylesheet.
  */
 export function PublicBrand({
   name,
@@ -27,16 +34,19 @@ export function PublicBrand({
   if (!name && !logoUrl) return null;
 
   return (
-    <div className="bis-brand">
-      {logoUrl ? (
-        // Decorative: when the brand name is beside it the text already carries
-        // the meaning, and when it is not, there is no text to honestly borrow
-        // — inventing alt copy for a logo we know nothing about would be worse
-        // than leaving it silent.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={logoUrl} alt="" className="bis-brand-logo" />
-      ) : null}
-      {name ? <span className="bis-brand-name">{name}</span> : null}
-    </div>
+    <>
+      <style href="bis-public-brand" precedence="bis-public">{PUBLIC_BRAND_CSS}</style>
+      <div className="bis-brand">
+        {logoUrl ? (
+          // Decorative: when the brand name is beside it the text already carries
+          // the meaning, and when it is not, there is no text to honestly borrow
+          // — inventing alt copy for a logo we know nothing about would be worse
+          // than leaving it silent.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={logoUrl} alt="" className="bis-brand-logo" />
+        ) : null}
+        {name ? <span className="bis-brand-name">{name}</span> : null}
+      </div>
+    </>
   );
 }

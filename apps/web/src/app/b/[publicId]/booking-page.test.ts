@@ -124,7 +124,7 @@ describe("booking page styles", () => {
     const read = (rel: string) => fs.readFileSync(path.join(here, rel), "utf8");
     const sheets = [
       read("booking-css.ts"),
-      fs.readFileSync(path.join(process.cwd(), "src/styles/public-brand.css"), "utf8"),
+      fs.readFileSync(path.join(process.cwd(), "src/components/public-brand-css.ts"), "utf8"),
     ].join("\n");
     const markup = ["booking-page.tsx", "slot-picker.tsx", "move/[token]/move-form.tsx", "move/[token]/page.tsx"]
       .map(read).join("\n");
@@ -148,7 +148,7 @@ describe("booking page styles", () => {
     const unstyled = [...used]
       .filter((c) => !deliberatelyBare.has(c))
       .filter((c) => !new RegExp(`\\.${c}(?![\\w-])`).test(sheets));
-    expect(unstyled, "classes rendered with no rule in BOOKING_CSS or public-brand.css").toEqual([]);
+    expect(unstyled, "classes rendered with no rule in BOOKING_CSS or PUBLIC_BRAND_CSS").toEqual([]);
   });
 });
 

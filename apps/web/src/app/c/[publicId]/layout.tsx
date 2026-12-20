@@ -8,7 +8,6 @@ import { conciergeStrings } from "@/lib/concierge/strings";
 import { publicTabTitle } from "@/lib/forms/public-strings";
 import { publicFormTheme } from "@/lib/branding/public-form-theme";
 import { loadProfileSafe, profileLangDefault, loadProfileBranding, UNBRANDED } from "./data";
-import "@/styles/public-brand.css";
 
 const FAVICON: Pick<Metadata, "icons"> = { icons: { icon: "/favicon.ico" } };
 

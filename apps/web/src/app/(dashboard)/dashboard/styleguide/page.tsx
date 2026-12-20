@@ -87,7 +87,6 @@ import {
 } from "@/app/(dashboard)/dashboard/accounts/[accountId]/voice/disclosure-results-view";
 import type { DisclosureResultsView as DisclosureResultsViewType } from "@/lib/voice/disclosure-results";
 import { PublicBrand } from "@/components/public-brand";
-import "@/styles/public-brand.css";
 import { EmbedSnippet } from "@/components/embed-snippet";
 import "@/app/c/[publicId]/concierge.css";
 import { m, type MessageKey } from "@/lib/messages";

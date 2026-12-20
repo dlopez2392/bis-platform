@@ -19,6 +19,11 @@ import { Geist, Inter, Source_Serif_4 } from "next/font/google";
  * at all, which is the common case for an embed or a link shared in a text
  * message, and preloading would spend a font request on most visitors for a
  * face nothing on their page uses.
+ *
+ * `css` is a tree's own stylesheet, carried INSIDE the document instead of
+ * linked from it (only `/f` passes one so far; `f/[publicId]/form-css.ts`
+ * says why). `href` + `precedence` make React lift the tag into `<head>`,
+ * ahead of every element it styles.
  */
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"], preload: false });
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"], preload: false });
@@ -29,9 +34,10 @@ const sourceSerif = Source_Serif_4({
 export type PublicLocale = "en" | "es";
 
 export function PublicHtml({
-  lang, children,
+  lang, css, children,
 }: {
   lang: PublicLocale;
+  css?: string;
   children?: React.ReactNode;
 }) {
   return (
@@ -40,7 +46,10 @@ export function PublicHtml({
           tenant is themed) rides on `<main>`, painted by the page itself, so
           an embed with no theme — or a transparent one — keeps showing the
           host page through it. See each page's own `publicFormTheme` call. */}
-      <body style={{ margin: 0, background: "transparent" }}>{children}</body>
+      <body style={{ margin: 0, background: "transparent" }}>
+        {css ? <style href="bis-public-page" precedence="bis-public">{css}</style> : null}
+        {children}
+      </body>
     </html>
   );
 }

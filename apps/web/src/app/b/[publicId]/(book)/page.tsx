@@ -8,7 +8,6 @@ import { publicFormTheme, parseHostMode } from "@/lib/branding/public-form-theme
 import { normalizeLocale, publicTabTitle } from "@/lib/forms/public-strings";
 import { bookingStrings } from "@/lib/booking/public-strings";
 import { PublicBrand } from "@/components/public-brand";
-import "@/styles/public-brand.css";
 import { BookingPage } from "../booking-page";
 import { getSlotsAction, submitBookingAction } from "../actions";
 import {

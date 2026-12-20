@@ -4,7 +4,6 @@ import { useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { publicStrings, normalizeLocale } from "@/lib/forms/public-strings";
 import { usePublicLocaleDefault } from "@/components/public/locale-context";
-import "./form.css";
 
 /**
  * Error boundary for `/f/<publicId>` — moved from `app/f/error.tsx` down

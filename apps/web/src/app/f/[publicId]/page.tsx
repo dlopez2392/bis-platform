@@ -8,8 +8,6 @@ import { PublicForm } from "./public-form";
 import { PublicBrand } from "@/components/public-brand";
 import { submitFormAction } from "./actions";
 import { loadForm, loadFormSafe, loadFormBranding, UNBRANDED } from "./data";
-import "@/styles/public-brand.css";
-import "./form.css";
 
 export const dynamic = "force-dynamic";
 

@@ -364,7 +364,7 @@ describe("the public form clears its thresholds for every combination", () => {
                 .toBeGreaterThanOrEqual(4.5);
 
               // The message under a field that says the address is wrong.
-              // form.css's own red is 2.93:1 on every dark ramp, which is what
+              // form-css.ts's own red is 2.93:1 on every dark ramp, which is what
               // this sweep caught — brand_mode is what made it reachable.
               expect(contrastRatio(s["--form-error"]!, s["--background"]!), `error text ${where}`)
                 .toBeGreaterThanOrEqual(4.5);
