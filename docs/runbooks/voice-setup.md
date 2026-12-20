@@ -74,31 +74,30 @@ Production deployment's "Redeployed" timestamp is AFTER these were saved.
 ## Step 3 — Telnyx: the TeXML application
 
 1. Telnyx portal → **TeXML Applications** → create a new app: `BIS Platform Voice`.
-2. **Voice Method: GET** — this is the DEFAULT, unhardened configuration:
-   the webhook URL below is hit with the dialed number as a query param
-   (`?To=…`), and the TeXML route answers it unauthenticated. This is
-   correct and sufficient to go live with real clients as-is. A hardened
-   POST + signature-verified mode exists (see "TELNYX_PUBLIC_KEY —
-   hardened activation procedure" below) but it is optional, and flipping
-   Voice Method to POST outside that procedure's order breaks every call —
-   read it before touching this setting. **Production is already on POST
-   (since 2026-09-29):** do not set it back to GET there while
-   `TELNYX_PUBLIC_KEY` is set, or every live call gets a 405.
+2. **Voice Method: POST.** Production runs POST with `TELNYX_PUBLIC_KEY`
+   set (since 2026-09-29), and with the key set the TeXML route answers
+   every GET with 405 (`GET` in `apps/web/src/app/api/voice/texml/route.ts`),
+   so **a GET app fails every call there.** Never set it to GET on
+   production. GET is only for an environment where `TELNYX_PUBLIC_KEY` is
+   NOT set: the route then answers the dialed number as a query param
+   (`?To=…`), unauthenticated. Changing the method on an app that already
+   takes calls follows "TELNYX_PUBLIC_KEY — hardened activation procedure"
+   below, in its order.
 3. **Webhook URL**: `https://app.bis-rgv.com/api/voice/texml`
 4. **Inbound**: enable the **OPUS** codec.
 5. **Outbound**: attach the account's existing **OVP** (Outbound Voice
    Profile) — the same one other Telnyx numbers on this account already use.
 
-**Verify:** the TeXML app's summary page shows Voice Method **GET** (this is
-the expected, unhardened default — it only reads POST if you've completed
-the activation procedure below), the correct webhook URL, OPUS listed under
-inbound codecs, and a non-empty OVP under outbound.
+**Verify:** the TeXML app's summary page shows Voice Method **POST**, the
+correct webhook URL, OPUS listed under inbound codecs, and a non-empty OVP
+under outbound. On production, `curl -i https://app.bis-rgv.com/api/voice/texml`
+(a GET) answers **405**: that is correct, and means the key is live.
 
 ---
 
 ## TELNYX_PUBLIC_KEY — hardened activation procedure (optional)
 
-Voice Method GET (Step 3) is not insecure by accident — it's simply
+Voice Method GET (Step 3's no-key case) is not insecure by accident — it's simply
 unauthenticated: anyone who finds the TeXML URL can hit it directly and get
 back TeXML pointing at whatever `To=`/`From=` they supply. Setting the
 `TELNYX_PUBLIC_KEY` env var switches the TeXML route into a hardened mode:
@@ -314,11 +313,13 @@ forwarding):
    **NOT done** — this is the exact wiped-config state that made the AI
    report "no availability" on every day during the exit-gate's first real
    call, so the wizard deliberately does not let it pass as done.
-4. **Voice profile** — facts filled in AND the greeting for the account's
-   primary language is filled in (Spanish-only accounts check the Spanish
-   greeting; everything else checks the English one — this mirrors the
-   incoming-call route's own greeting pick exactly, so the wizard can never
-   call a profile "done" that the live route would still leave silent).
+4. **Voice profile** — facts filled in AND every greeting the profile's
+   language setting uses: English for English, Spanish for Spanish, and
+   **BOTH for "English and Spanish"**, because a bilingual line opens in
+   English and then in Spanish (`isAssistantProfileReady`,
+   `packages/db/src/profile-ready.ts`). A bilingual profile with a blank
+   Spanish greeting is not done, and the step says the Spanish greeting is
+   what is missing.
 5. **Website assistant** — the same receptionist, answering on the client's
    own site. Done once the widget is switched on AND a destination form is
    chosen (`concierge_enabled` AND `concierge_form_id`) — a numbered
@@ -333,10 +334,13 @@ forwarding):
 7. **Email** *(skippable)* — a sending-from address set, or manually
    ticked "skip" if this client will send with the platform default.
 8. **Forwarding** *(manual tick)* — there's no live signal for "did the
-   client forward their old number to this one"; check it off once
-   confirmed with the client.
+   client forward their old number to this one"; check it off only after
+   the check in "Call forwarding at the client's carrier" below.
 9. **Test call** *(read from real rows, not fakeable)* — done once at
-   least one row exists in `calls` for this account. An actual phone call
+   least one ANSWERED call exists for this account: outcome booked, lead,
+   message or transferred (`countAnsweredCallsSince`). A hang-up, a silent
+   ring or a refused call does not count, so leave a message or book. Owner
+   line calls do not count either. An actual phone call
    is still required to reach this state, which means the assigned number
    has to actually be answering first: this card carries its own **Enable
    test calls** button, a one-click flip of the number from `provisioned`
@@ -345,9 +349,10 @@ forwarding):
    saved voice profile (step 4 above), so the button renders **disabled**
    with a "needs profile" note until that step is done.
 10. **Go live** — one server action that flips the number to `live` and the
-    voice profile to enabled together, but only once hours, voice profile,
-    number, and test call (steps 3/4/6/9 above — deliberately **not**
-    email/forwarding, and not the website assistant either) are all done.
+    voice profile to enabled together, but only once branding, hours, voice
+    profile, number, and test call (steps 2/3/4/6/9 above — deliberately
+    **not** email/forwarding, and not the website assistant either) are all
+    done (`goLivePrereqsMet`, `apps/web/src/lib/setup/setup-status.ts`).
     Re-derived server-side at click time, not trusted from whatever the
     page happened to render.
 
@@ -364,6 +369,32 @@ the reassign resets the number to `provisioned`, and the incoming route
 stops answering calls to it under the old account. Numbers already
 `provisioned` or `released` move with a single click; there's nothing live
 to interrupt.
+
+### Call forwarding at the client's carrier
+
+The client keeps their existing business number and forwards it to the BIS
+number. Their phone company does that part; nothing in this app can set it
+or see it.
+
+1. **After Go live, not before.** Forwarding sends the client's real
+   customers to the BIS number, so it waits until that line is live.
+2. **The client sets it up with their carrier**: the carrier's website or
+   app, a dial code, or a call to the carrier. Codes and menus differ by
+   carrier and by line type (mobile, landline, VoIP), so confirm with the
+   carrier. This runbook gives no codes. Ask for **always forward** (every
+   call), not only "when busy" or "no answer", unless the client wants
+   their own phone to ring first.
+3. **Test it together.** Call the client's OLD number from two different
+   phones, neither of them the client's. Listen for Sofía's greeting.
+4. **Read the log for each call** (`/api/voice/incoming`, the `incoming
+   call` line): `calledNumber` should be the BIS number, and
+   `callerNumber` each caller's own number, not the client's old number
+   and not blank. If every forwarded call shows the client's old number as
+   the caller, they all count as ONE caller, and a busy day hits the
+   5-calls-a-day limit per caller (`PHONE_MAX_CALLS_PER_NUMBER_PER_DAY`):
+   the sixth customer hears the refusal. Raise it with the carrier before
+   ticking.
+5. **Then tick Forwarding** in the wizard.
 
 ---
 
@@ -423,7 +454,9 @@ call, actually listened to, with the resulting rows actually read.
    fields actually answer, and either leave a message or (see Step 7) book
    an appointment.
 4. Hang up. (The Setup wizard's **Test call** step should now read done —
-   it's a live read of the very `calls` row this call just wrote.)
+   it's a live read of the very `calls` row this call just wrote, and it
+   counts only an answered call: a message, a lead, a booking or a
+   transfer. A call you hung up on without any of those stays To do.)
 5. **Read the rows** — don't just confirm the call happened:
    - Platform dashboard → the account's **Conversations**/calls list → a
      new `calls` row with a sensible `outcome` (message/lead/booked/
@@ -475,7 +508,7 @@ A second call, this time actually booking:
      slot you just took is no longer offered).
 
 Once both exit-gate calls above pass, the Setup wizard's **Go live**
-prerequisites (hours, voice profile, number, test call) should all read
+prerequisites (branding, hours, voice profile, number, test call) should all read
 done — click **Go live** on the wizard to flip the number to `live` and the
 profile to enabled together. This is now the one action that takes a real
 client's number into production; the separate manual status-dropdown +
@@ -486,8 +519,11 @@ page but is no longer the recommended path for taking a client live.
 
 ## Step 8 — Identity checks (shared numbers and the insurance check)
 
-Run once after the identity-checks release, on BIS's OWN account: its number +19565061545 (status
-testing) is the only one that takes a real call. danlo places the calls from his mobile; the orchestrator
+Run once after the identity-checks release, on BIS's OWN account: its own number is the only one that
+takes a real call. It was at status Testing when this step was written. Testing and Live both answer a
+real call (Testing ignores the Receptionist-enabled toggle, Live needs it on), so this step and the owner
+line's proof below call the same line whichever status it has now; read it on the account's Voice page.
+danlo places the calls from his mobile; the orchestrator
 does every dashboard step and writes each time in the ledger. No client account is touched.
 
 The five calls below (8.2 to 8.6) are the WHOLE per-caller daily cap: `PHONE_MAX_CALLS_PER_NUMBER_PER_DAY`
@@ -665,7 +701,9 @@ Mis preferencias → **"Call in to your business"**, one card per business:
 ### The real-call proof (O-5): the exit gate
 
 Before ANY client's switch is turned on: on the BIS account, switch on,
-from danlo's verified cell, to the BIS account's live number.
+from danlo's verified cell, to the BIS account's own number (the one Step 8
+calls; "live" here means it answers real calls, status Testing or Live, and
+the owner line works on either).
 
 1. **Call 1, the right PIN.** Sofía greets by first name. Ask the
    questions (three in PR 1: "what calls did I get today?", "what's on my
@@ -1039,9 +1077,8 @@ identity-checks release, record the result in Step 8.7.
   nothing new in the account's call list.
 - **Call rings then dead air, nothing in `calls`:** check Step 2's env vars
   actually redeployed (the silent-no-op trap), then check Telnyx's TeXML
-  app's webhook URL and Voice Method from Step 3 — GET unless you've
-  deliberately completed the `TELNYX_PUBLIC_KEY` activation procedure, in
-  which case it must be POST.
+  app's webhook URL and Voice Method from Step 3 — POST on production (GET
+  only where `TELNYX_PUBLIC_KEY` is not set).
 - **Every live call suddenly 405s:** classic sign `TELNYX_PUBLIC_KEY` got
   set in Vercel before the TeXML app's Voice Method was flipped to POST (or
   the two got out of sync some other way) — see the activation procedure's
