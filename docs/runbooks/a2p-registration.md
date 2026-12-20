@@ -213,18 +213,29 @@ the traffic is a rejection reason.
 confirmation. The help reply must name the brand and give customer care
 contact details; the opt-out reply must confirm no further messages.
 
-**Both Telnyx and the platform implement these.** Telnyx detects its default
-keywords (STOP, STOPALL, STOP ALL, UNSUBSCRIBE, CANCEL, END, QUIT; START,
-UNSTOP; HELP), blocks a STOP at the messaging-profile level, and answers with
-the profile's configured reply. Since consent chain PR-2 the platform ALSO
-reads every inbound text (`/api/sms/inbound`): the same English words plus
-REVOKE, OPT OUT, OPTOUT and the Spanish PARAR, DETENER, ALTO, CANCELAR, BAJA,
-NO MAS, and stop sentences, and records each in the consent ledger that the
-send gate reads before every text. When Telnyx already answered (the webhook's
-`autoresponse_type`), the platform sends nothing more, so a customer never
-gets two confirmations. `lib/sms/opt-out.ts` still appends the opt-out
-LANGUAGE to every programme message, which is what makes the sample messages
-below match real traffic.
+**Who replies, and who records.** Telnyx answers the keywords set on the
+business's messaging profile (its Keywords tab: step 5 of "The messaging
+profile" below; Telnyx's defaults are STOP, STOPALL, STOP ALL, UNSUBSCRIBE,
+CANCEL, END, QUIT; START, UNSTOP; HELP), blocks a STOP at the profile level,
+and replies with the text typed there. It tells the platform it replied
+(the webhook's `autoresponse_type`), and then **the platform sends nothing**,
+so a customer never gets two confirmations. **The platform replies only when
+Telnyx did not** (no `autoresponse_type`): for example a Spanish word that
+is not registered on the profile (`lib/consent/inbound.ts`). Either way the
+platform reads every inbound text (`/api/sms/inbound`): the same English
+words plus REVOKE, OPT OUT, OPTOUT and the Spanish PARAR, DETENER, ALTO,
+CANCELAR, BAJA, NO MAS, and stop sentences, and records each in the consent
+ledger that the send gate reads before every text. The "AI opt-out
+detection" switch that the messaging profile's step 4 turns OFF is a
+different Telnyx setting from the Keywords tab, and turning it off is
+expected NOT to stop Telnyx answering the keywords (**assumption**: BIS's
+own profile was set up that way on 2026-09-29, and no real STOP/START/HELP
+test on it is on record yet). "Before telling the client texting is live" below is
+the check that proves it: if a STOP gets no reply, read the
+`/api/sms/inbound` log for that text before changing either setting.
+`lib/sms/opt-out.ts` still appends the opt-out LANGUAGE to
+every programme message, which is what makes the sample messages below
+match real traffic.
 
 The default auto-responses are generic. Custom ones naming the brand are worth
 setting per profile — `POST /v2/messaging_profiles/{id}/autoresp_configs` with
@@ -259,7 +270,9 @@ profile** (<https://portal.telnyx.com/#/programmable-messaging/profiles>):
 4. **Settings** — turn AI/opt-out detection **off**; the platform's own
    consent ledger (`/api/sms/inbound`) already reads every inbound text for
    STOP/START/HELP and the Spanish equivalents, so Telnyx's own detection
-   would be a second, uncoordinated opinion on the same message.
+   would be a second, uncoordinated opinion on the same message. This is
+   not the keywords: Telnyx answers STOP, START and HELP with the replies
+   set in step 5 (Step 4's "Who replies, and who records").
 5. **Keywords tab, Global section** — set the opt-out (STOP), opt-in
    (START) and HELP keywords, each with its reply text signed with the
    business's name **exactly as set on its account** (its brand name), and
@@ -375,7 +388,8 @@ differ — the portal shows the price before you submit.
   brand/website/sample messages that do not describe the same business; an
   opt-in form that is non-compliant (required checkbox, bundled consent, or
   pop-up policy links); missing CTA disclosures; a privacy policy that is
-  generic or missing the no-sale language. Fix the evidence, then resubmit —
+  generic or missing the no-SHARING sentence from Step 3 ("We do not sell
+  your information" is not enough). Fix the evidence, then resubmit —
   and note the fee is charged again.
 - **Approved at Telnyx but the app still refuses to text.** Read the account
   on `/dashboard/accounts/<id>/checklist`: `a2p_status` is a record you set

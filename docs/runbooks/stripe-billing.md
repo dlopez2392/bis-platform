@@ -36,12 +36,15 @@ written.
 
 One page. The numbered sections below hold the detail.
 
-Where things stand on 2026-11-24 (Vercel's environment list, names only): **no Stripe
-variable exists on Vercel at all** (no `STRIPE_SECRET_KEY`, no `STRIPE_WEBHOOK_SECRET`,
-no `BILLING_ENFORCE`, on Production or Preview). `AGENCY_SUPPORT_EMAIL` is
+Where things stand (updated 2026-12-20): since **2026-11-26** the LIVE
+`STRIPE_SECRET_KEY` and the live endpoint's `STRIPE_WEBHOOK_SECRET` are on
+Vercel **Production only**, Sensitive, and production was redeployed after
+them, so steps 5 to 7 are done. `BILLING_ENFORCE` is not set anywhere, on
+purpose (part E). `AGENCY_SUPPORT_EMAIL` is
 `hello@bis-rgv.com` on Production and forwards through ImprovMX, which answers
-section 1 step 3's open question. So today no billing link can be sent, the Plans
-page cannot create a plan in Stripe, and nothing is enforced.
+section 1 step 3's open question. The live key has created the plans in Stripe
+(step 8). What is still unproven: that the webhook secret MATCHES the live
+endpoint. Only the first real payment proves it (section 1 step 5).
 
 Do these in order. Who does each is in brackets.
 
@@ -77,26 +80,41 @@ Do these in order. Who does each is in brackets.
    error line, so a reverted setting shows on the first period. The webhook
    endpoint is NOT changed: it stays at exactly six events.
 5. [danlo] Vercel Production only, Sensitive: `STRIPE_SECRET_KEY` = the LIVE
-   secret key. Never on Preview.
+   secret key. Never on Preview. **Done 2026-11-26.**
 6. [danlo] The live webhook endpoint, its six events and API version
    (section 1 step 1), then `STRIPE_WEBHOOK_SECRET` (section 1 step 2).
+   **Done 2026-11-26.**
 7. [danlo] Redeploy production. [Claude] Check the deployment, then section 1
-   step 5's endpoint check together.
+   step 5's endpoint check together. **Redeployed 2026-11-26.** The endpoint
+   check could not be done as written: see section 1 step 5.
 
 **C. The price (in BIS, which creates it in Stripe)**
-8. [danlo, Claude can drive it] Plans page: create the plans decided on
-   2026-11-09: CRM $79; Sofía $199 (300 min, 100 chats, 1,000 texts,
-   $0.35/min over); and the founding Sofía plan at $149 for the first 10
-   clients, no setup fee. Sofía Plus ($349) waits for a month of real
-   cost-per-minute. The $299 setup fee is not something BIS bills today;
+8. [danlo, Claude can drive it] Plans page. **Done 2026-11-26**, with the v2
+   prices, which replace the 2026-11-09 ones (CRM $79, Sofía $199 at
+   $0.35/min, founding $149). Six plans, each created in Stripe by BIS:
+
+   | Plan | Price a month | Minutes included |
+   |---|---|---|
+   | Starter | $129 | 200 |
+   | Growth | $249 | 600 |
+   | Pro | $399 | 600 |
+   | Starter Founding | $79 | 200 |
+   | Growth Founding | $149 | 600 |
+   | Pro Founding | $239 | 600 |
+
+   Every plan: **$0.50 per extra minute** (founding plans too), 1,000 texts
+   then 5 cents each, 300 website chats then 25 cents each. The prices live
+   in production's plans (the Plans page), not in the code; read them there
+   before quoting them. The $299 setup fee is not something BIS bills today;
    invoice it from Stripe by hand if it is charged at all.
-9. [danlo] The founding plan's 12 months is not enforced by the code: put a
-   reminder on each founding client to Change plan at month 12. **Change a
-   paying client's plan only at the start of their billing period.** A
-   mid-period change splits the period's usage at the change and gives each
-   part its own full allowance (section 8). What to do about that (keep the
-   rule, or make the code switch at the next billing date) is still open
-   for danlo.
+9. [danlo] A founding plan's 12 months is not enforced by the code: put a
+   reminder on each founding client to Change plan by hand when the 12
+   months end, on that client's billing date.
+   **Change a paying client's plan only at the start of their billing
+   period.** A mid-period change splits the period's usage at the change and
+   gives each part its own full allowance (section 8). **Decided 2026-12-05
+   (danlo): keep the rule.** The code is not changed to switch at the next
+   billing date.
 
 **D. The first paying client**
 10. [danlo] Send the billing link from the client's account (Settings →
@@ -161,14 +179,18 @@ only on a deployment made AFTER it was added (step 4).
 4. **Redeploy production.** An env change reaches NEW deployments only. Then
    run the usual deploy check (deployment READY on the merge sha, aliased to
    `app.bis-rgv.com`).
-5. **Check the endpoint. UNVERIFIED step: read all of it before you trust
-   the result.** The plan's check was to use the dashboard's "Send test event"
-   for a type BIS ignores (`customer.created`) and expect 200
-   `{"received":true,"outcome":"ignored"}`. Two things about that are
-   **assumptions nobody has checked**:
-   - the button may not exist on a live endpoint;
-   - a dashboard test event may carry `livemode: false` even when sent to a
-     LIVE endpoint.
+5. **Check the endpoint. This step cannot be done before the first payment.**
+   The plan's check was to use the dashboard's "Send test event" for a type
+   BIS ignores (`customer.created`) and expect 200
+   `{"received":true,"outcome":"ignored"}`. **Seen 2026-11-26: Stripe offers
+   no "Send test event" on a live destination.** An unsigned request to the
+   route answered 400 `invalid signature`, which proves only that a secret is
+   loaded, not that it is the endpoint's. **So the secret's match is proven
+   only by the first real payment:** watch that payment's deliveries in
+   Stripe and the Vercel logs as it happens, and read the answers with the
+   table below. A 400 `invalid signature` there means the client paid and
+   shows as Unbilled: fix the secret (below), redeploy, and resend the events
+   from Stripe. Never ask the client to pay again.
 
    What each answer means:
 
@@ -184,18 +206,13 @@ only on a deployment made AFTER it was added (step 4).
    that does not exist, so the re-read fails and the answer is 500. That is
    by design, not a fault.
 
-   If the button does not exist, the first real event is the check. Watch
-   the endpoint's deliveries in Stripe and the Vercel logs when the first
-   billing link is paid.
-
    **What the order of these steps can and cannot cost.** A MISSING secret
    can no longer leave a payer unbilled: links are off until it is set and
    deployed (above). A WRONG secret still can. The app only knows the
    variable is set, not that it matches the endpoint, so the card offers
    Send, and a client who pays is shown as Unbilled while every event
-   answers 400. This step is what catches a wrong secret: do it before the
-   first live billing link goes out, and if it cannot be done, watch that
-   first payment's deliveries as above.
+   answers 400. With no test event on a live destination, watching the first
+   payment's deliveries is the only check there is.
 6. **Failed payments** (DECISION 7, danlo 2026-09-25). Stripe dashboard, LIVE
    mode → Billing settings: the subscription retry settings and the customer
    emails. Set exactly these:
@@ -552,8 +569,8 @@ change actually bills:
   after the change, so a client who changes plan mid-month can get two
   allowances in one month.
 
-**Rule until danlo decides otherwise: change a paying client's plan only at
-the start of their billing period, never mid-month.** Changing a
+**The rule (danlo decided 2026-12-05 to keep it): change a paying client's
+plan only at the start of their billing period, never mid-month.** Changing a
 complimentary account's plan touches only BIS's database and is unaffected.
 
 ## 7. Pre-launch probe (TEST mode, once, before the first live client)
@@ -648,10 +665,9 @@ What the probe showed, in detail:
   reported moments before a change.
 
 **What this means now.** Change a paying client's plan only at the start of
-their billing period, never mid-month (section 6). The follow-up plan named
-above (switch at the next billing date, or subscription schedules) is not
-written. Whether to write it, or keep the rule, is danlo's decision and
-stays open.
+their billing period, never mid-month (section 6). **Decided 2026-12-05
+(danlo): keep the rule.** The follow-up plan named above (switch at the next
+billing date, or subscription schedules) is not planned.
 
 ## 9. The pause and the nightly reconciliation (M7a PR-4)
 
@@ -775,16 +791,14 @@ off); after day 44 the account leaves the banner on its own — its Billing card
 still says Paused, and still carries its own "Calls are no longer forwarded…"
 line, for as long as it stays unpaid.
 
-**Owner note: a first-time caller still hears the press-1 spam screen
-FIRST**, ahead of either the forward or the call-back message, on every
-account, paused or not (`lib/voice/call-screen.ts`). Only once a caller has
-pressed 1 (or is calling a SECOND time, so their number has history) does the
-route ever reach the billing block. Testing a paused account's call behaviour
-from a number that has never called it before will show the "press 1" prompt
-first, every time — that is correct, not a sign the pause is not working; call
-again from the same number (or set `VOICE_SCREEN_ALWAYS_FROM` /
-`VOICE_SCREEN_NUMBERS`, `.env.example`'s own voice-screening vars, for a
-repeatable test) to reach the forward or the message.
+**Owner note: the press-1 screen is off unless a number is listed.** It runs
+only on a called number listed in `VOICE_SCREEN_NUMBERS`; unset or empty, it
+is off everywhere (`lib/voice/call-screen.ts`, `decideScreen`; the owner
+decided on 2026-10-08 not to use it on client lines). On an unlisted number a
+caller reaches the billing block (the forward or the call-back message)
+directly, with no "press 1" first. Only on a LISTED number does a first-time
+caller hear the screen first, and reach the billing block after pressing 1
+(or on a later call, once their number has an answered call).
 
 ### 9.5 Turning it on (the owner, after the merge, in this order)
 
@@ -833,10 +847,11 @@ with a row Stripe already reports; it does not make Stripe report anything.
       update account_billing set billing_paused_at = now(), updated_at = now()
       where account_id = '<account id>';
       ```
-   3. With that account's Settings transfer number SET, call its number TWICE
-      from the same caller number (the first call answers the press-1 screen,
-      9.4's owner note). Expect the SECOND call to ring the transfer number,
-      and a new `forwarded_calls` row, kind `billing-paused`.
+   3. With that account's Settings transfer number SET, call its number.
+      Expect the call to ring the transfer number, and a new
+      `forwarded_calls` row, kind `billing-paused`. (If the number is listed
+      in `VOICE_SCREEN_NUMBERS`, a first call hears the press-1 screen first:
+      press 1. 9.4's owner note.)
    4. Clear the transfer number, call again from the same number: expect the
       short "please call back" message and a new `screened_calls` row, reason
       `billing-paused`.
