@@ -352,6 +352,12 @@ test("an embedded form lays out from its own document, and nothing in it shifts 
       })();</script>
     </body>`,
   }));
+  // The fixture account has a LOGO, and /f reserves no height for one (the
+  // documented gap in `public-brand-css.ts`): the brand row grows when the
+  // image lands, whenever that is. That is a different shift from the one this
+  // test pins, and its timing is the network's, so the logo is refused in both
+  // steps and the row is the brand name's own height throughout.
+  await page.route((url) => url.pathname.includes("/storage/v1/object/"), (route) => route.abort());
   // Runs in the frame too: every layout shift the form's own document reports.
   await page.addInitScript(() => {
     const shifts: number[] = [];
@@ -384,13 +390,17 @@ test("an embedded form lays out from its own document, and nothing in it shifts 
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       await route.continue();
     });
-    const lateSheet = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith(".css"));
     await page.goto(hostUrl);
     await expect(frame.getByRole("button", { name: "Submit" })).toBeVisible({ timeout: 30_000 });
     // The header has to be there, or half of what used to move is not on the page.
     await expect(frame.locator(".bis-brand")).toBeVisible();
-    await (await lateSheet).finished();
-    // The sheet has landed; give the frame the frames it needs to react to it.
+    // Every sheet the document still links has landed (today that is the font
+    // sheet alone; true at once for a page that links none) ...
+    await expect.poll(() => frame.locator("html").evaluate(() =>
+      [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].every((link) => link.sheet !== null),
+    ), { message: "the delayed stylesheets never finished loading", timeout: 15_000 }).toBe(true);
+    // ... and the frame has had the frames it needs to react: the restyle, and
+    // the web font the sheet names (the fixture's is the serif) swapping in.
     await page.waitForTimeout(1_000);
     const styled = await layout();
     expect(Math.max(0, ...styled.shifts), `layout shifts inside the frame: ${styled.shifts.join(", ") || "none"}`)

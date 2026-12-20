@@ -122,10 +122,11 @@ describe("booking page styles", () => {
     const path = await import("node:path");
     const here = path.join(process.cwd(), "src/app/b/[publicId]");
     const read = (rel: string) => fs.readFileSync(path.join(here, rel), "utf8");
-    const sheets = [
-      read("booking-css.ts"),
-      fs.readFileSync(path.join(process.cwd(), "src/components/public-brand-css.ts"), "utf8"),
-    ].join("\n");
+    // The strings the pages send, not their source files: a class named only
+    // in a comment must not count as styled.
+    const { BOOKING_CSS } = await import("./booking-css");
+    const { PUBLIC_BRAND_CSS } = await import("@/components/public-brand-css");
+    const sheets = [BOOKING_CSS, PUBLIC_BRAND_CSS].join("\n");
     const markup = ["booking-page.tsx", "slot-picker.tsx", "move/[token]/move-form.tsx", "move/[token]/page.tsx"]
       .map(read).join("\n");
     // Every page that renders this markup ships the sheet it is checked against.
