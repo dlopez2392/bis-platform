@@ -25,6 +25,7 @@ vi.mock("@bis/db", async () => {
 });
 
 import ConciergeSegmentLayout, { generateMetadata } from "./layout";
+import { CONCIERGE_CSS } from "./concierge-css";
 
 const SENTINEL = "__children__";
 const PROFILE = {
@@ -52,6 +53,20 @@ describe("ConciergeSegmentLayout (F-102 review round, fix 2 — layout wiring)",
     // MUTATION: hard-code `lang="en"` on `<PublicHtml>` in layout.tsx --
     // this FAILS (expects "es", gets "en").
     expect(el.props.lang).toBe("es");
+  });
+
+  // The chat's layout travels in the document, never in a stylesheet request
+  // (`concierge-css.ts`); `PublicHtml` puts what it is handed in <head>
+  // (public-html.test.ts), and concierge.spec.ts measures the page with every
+  // stylesheet refused. MUTATION: drop `css` from `<PublicHtml>` -- this FAILS.
+  it("hands the chat's own stylesheet to the document shell", async () => {
+    getVoiceProfileAnyStatusByPublicIdMock.mockResolvedValue(PROFILE);
+    getBrandingMock.mockResolvedValue({ brandName: null, brandLogoPath: null });
+    const el = await ConciergeSegmentLayout({
+      params: Promise.resolve({ publicId: "p1" }), children: SENTINEL,
+    });
+    expect(el.props.css).toBe(CONCIERGE_CSS);
+    expect(CONCIERGE_CSS).toContain(".bis-concierge-composer {");
   });
 
   it("catches its own read failure: falls back to lang 'en' and renders NO brand, rather than throwing", async () => {

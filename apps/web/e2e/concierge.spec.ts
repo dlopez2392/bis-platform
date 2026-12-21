@@ -10,6 +10,7 @@ import {
 import { conciergeStrings } from "../src/lib/concierge/strings";
 import { signRenderToken, RENDER_TOKEN_FIELD } from "../src/lib/forms/guards";
 import { e2eAuthor, hexOf } from "./support";
+import { hostInFrame, frameShifts, describeShifts } from "./embed-host";
 import { m } from "../src/lib/messages";
 
 // Same two paths, same reason, as every other spec that talks to Supabase from
@@ -228,6 +229,84 @@ test("the address the snippet points at renders this client's own greeting", asy
   // The composer is open for business: `ended` has not been set by anything.
   await expect(page.locator("#bis-concierge-input")).toBeEnabled();
   await expect(page.getByRole("button", { name: conciergeStrings("en").send })).toBeVisible();
+});
+
+test("the chat lays out from its own document, with stylesheets late or refused", async ({ page, baseURL }) => {
+  // The chat's whole layout lived in a linked stylesheet (`concierge.css`).
+  // Until it landed the page was a bare list, a VISIBLE honeypot field and a
+  // composer that was not a row; the form had the same arrangement, and it
+  // cost 0.968 of layout shift inside its frame on browser builds that lay a
+  // frame out before its stylesheets arrive (`f/[publicId]/form-css.ts` has
+  // the account). The sheet now travels in the document
+  // (`c/[publicId]/concierge-css.ts`), as the form's does.
+  //
+  // Same harness as the form's own test in forms.spec.ts, on the widget this
+  // file already switched on for the per-run fixture account. Everything
+  // measured is independent of the font: the fixture's serif arrives by the
+  // one sheet that is still linked, and step 2 refuses it.
+  test.skip(!widget, skipReason);
+  const FRAME_WIDTH = 364;
+  const { hostUrl, frame } = await hostInFrame(page, baseURL, `/c/${widget!.publicId}`, FRAME_WIDTH);
+  const layout = () => frame.locator("html").evaluate(() => {
+    const el = (selector: string) => document.querySelector(selector)!;
+    const box = (selector: string) => el(selector).getBoundingClientRect();
+    const panel = box(".bis-concierge-panel"), send = box(".bis-concierge-composer button");
+    return {
+      pageDisplay: getComputedStyle(el(".bis-concierge")).display,
+      pageFillsTheFrame: Math.round(box(".bis-concierge").height) >= window.innerHeight,
+      panelLeft: Math.round(panel.left), panelWidth: Math.round(panel.width),
+      honeypotOffScreen: box(".bis-hp").right < 0,
+      listStyle: getComputedStyle(el(".bis-concierge-log")).listStyleType,
+      logLeft: Math.round(box(".bis-concierge-log").left),
+      // The input takes the row's spare width, so Send ends where the column does.
+      sendEndsTheRow: Math.round(send.right) === Math.round(panel.right),
+    };
+  });
+
+  try {
+    // 1. Every stylesheet SLOW, behind a host that keeps drawing: the window
+    // in which a frame used to be laid out unstyled. FIRST, and on a fresh
+    // page, on purpose (see `hostInFrame`). Whatever is still linked may
+    // arrive late; nothing may move by more than a hundredth when it does.
+    await page.route("**/*.css", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    });
+    // No linked sheet at all is a pass, not a hang.
+    const lateSheet = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith(".css"), { timeout: 15_000 })
+      .catch(() => null);
+    await page.goto(hostUrl);
+    await expect(frame.getByText(GREETING)).toBeVisible({ timeout: 30_000 });
+    await expect(frame.locator("#bis-concierge-input")).toBeEnabled();
+    await (await lateSheet)?.finished();
+    // The sheet has landed; give the frame the frames it needs to react to it.
+    await page.waitForTimeout(1_000);
+    const styled = await layout();
+    const shifts = await frameShifts(frame);
+    expect(Math.max(0, ...shifts.map((shift) => shift.value)), describeShifts(shifts)).toBeLessThanOrEqual(0.01);
+
+    // 2. Every stylesheet request REFUSED: whatever lays the chat out has to
+    // be in the document already, in any browser. MUTATION: link the sheet
+    // again (import a .css file from page.tsx instead of passing `css` to
+    // PublicHtml in layout.tsx) and the page is a block at x=0, the log is a
+    // numbered list and the honeypot is on screen — this FAILS. (Measured in
+    // that state with the sheet slow instead: one shift of 0.897.)
+    await page.unroute("**/*.css");
+    await page.route("**/*.css", (route) => route.abort());
+    await page.goto(hostUrl);
+    await expect(frame.getByText(GREETING)).toBeVisible({ timeout: 30_000 });
+    const bare = await layout();
+    expect(bare).toEqual({
+      pageDisplay: "flex", pageFillsTheFrame: true,
+      // The page's own 16px padding, and the column inside it.
+      panelLeft: 16, panelWidth: FRAME_WIDTH - 32,
+      honeypotOffScreen: true, listStyle: "none", logLeft: 16, sendEndsTheRow: true,
+    });
+    // And the sheets that did arrive in step 1 changed none of it.
+    expect(styled).toEqual(bare);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
 });
 
 // Item 5 (Branch 2 hardening) — the one render assertion the repo lacked.

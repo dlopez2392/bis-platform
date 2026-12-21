@@ -62,7 +62,7 @@ test.describe("the style guide", () => {
     // Round-1 MINOR 2 (fix round 2): the website-assistant demo's launcher
     // paints `bg-[var(--accent)]` directly — DESIGN.md's `--accent` per mode,
     // #8B7CF7 dark / #6D28D9 light — proving the demo actually moves with the
-    // theme rather than sitting frozen on concierge.css's own literal
+    // theme rather than sitting frozen on concierge-css.ts's own literal
     // fallback (`var(--form-accent, #6D28D9)`, which the wrapping div's
     // inline `--form-accent: var(--accent)` bridges for the MESSAGE BUBBLES
     // beside it; the launcher itself never reads `--form-accent`, so this is
@@ -74,7 +74,7 @@ test.describe("the style guide", () => {
       "rgb(139, 124, 247)",
     );
     // Named explicitly, though already implied by the equality above: light's
-    // own token happens to equal concierge.css's fallback, so this is the
+    // own token happens to equal concierge-css.ts's fallback, so this is the
     // half of the pair that would still read "fine" if the mode never moved.
     expect(d.launcherBg, "dark launcher must not equal light's value / the css fallback").not.toBe(
       "rgb(109, 40, 217)",
@@ -84,7 +84,7 @@ test.describe("the style guide", () => {
     // cannot prove the BRIDGE at `page.tsx`'s wrapping div (`--form-accent:
     // var(--accent)`), which is what round-1 MINOR 2 was actually about.
     // The one demo element that DOES read `--form-accent` is the visitor
-    // bubble (`.bis-msg-visitor`, concierge.css:132-136): `background` and
+    // bubble (`.bis-msg-visitor`, concierge-css.ts): `background` and
     // `border` are `color-mix(in srgb, var(--form-accent, #6D28D9) 9%/18%,
     // transparent)`. A color-mix against the `transparent` keyword resolves
     // to `color(srgb r g b / a)` in this Chromium, not `rgb()` — a fractional
@@ -94,7 +94,7 @@ test.describe("the style guide", () => {
     // result. (`.bis-msg-visitor`'s `color` is `var(--foreground, ...)`, NOT
     // `--form-accent-foreground` — nothing in this demo reads
     // `--form-accent-foreground` at all, since the one rule that does,
-    // `.bis-concierge-composer button` at concierge.css:207, has no composer
+    // `.bis-concierge-composer button` at concierge-css.ts, has no composer
     // in the demo markup — so there is no `--primary-foreground` proof point
     // to add here; see the report for how this was confirmed against the
     // source rather than assumed.)

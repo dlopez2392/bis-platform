@@ -21,8 +21,8 @@ import { Geist, Inter, Source_Serif_4 } from "next/font/google";
  * face nothing on their page uses.
  *
  * `css` is a tree's own stylesheet, carried INSIDE the document instead of
- * linked from it (only `/f` passes one so far; `f/[publicId]/form-css.ts`
- * says why). `href` + `precedence` make React lift the tag into `<head>`,
+ * linked from it (`/f` and `/c` pass one; `f/[publicId]/form-css.ts` says
+ * why; `/b`'s flow renders its own `<style>` beside its markup). `href` + `precedence` make React lift the tag into `<head>`,
  * ahead of every element it styles.
  */
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"], preload: false });
