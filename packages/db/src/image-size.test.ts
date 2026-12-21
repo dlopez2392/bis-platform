@@ -108,6 +108,18 @@ describe("imageSize", () => {
     expect(imageSize(webpExtended(300, 90, 0x08), "image/webp")).toBeNull();
   });
 
+  // Chromium draws a PNG whose `eXIf` chunk says orientation 6 on its side
+  // (measured 2026-12-21: 7x3 stored, 3x7 drawn). MUTATION: drop the chunk
+  // walk from pngSize and this answers 7x3, a box lying down for a picture
+  // standing up. The chunk's checksum is not read, so zeros will do.
+  it("does not answer for a PNG that carries EXIF, wherever the chunk sits", () => {
+    const chunk = Buffer.concat([Buffer.from([0, 0, 0, 2]), Buffer.from("eXIf"), Buffer.alloc(2), Buffer.alloc(4)]);
+    const afterHeader = Buffer.concat([PNG_7X3.subarray(0, 33), chunk, PNG_7X3.subarray(33)]);
+    const beforeEnd = Buffer.concat([PNG_7X3.subarray(0, PNG_7X3.length - 12), chunk, PNG_7X3.subarray(PNG_7X3.length - 12)]);
+    expect(imageSize(afterHeader, "image/png")).toBeNull();
+    expect(imageSize(beforeEnd, "image/png")).toBeNull();
+  });
+
   it("answers null, never a guess and never a throw, for anything it cannot read", () => {
     // Cut short, at every length: a DataView read past the end must not escape.
     for (const [bytes, type] of [

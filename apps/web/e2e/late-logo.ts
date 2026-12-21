@@ -40,7 +40,14 @@ export type HeldLogo = { release: () => void; asked: () => number };
  * Call BEFORE the page navigates. Holds every Storage image request until
  * `release()`, and starts recording layout shifts in the page and in every
  * frame under it.
+ *
+ * Then navigate with `LATE_LOGO_GOTO`, never a bare `goto`: a page's `load`
+ * event waits for its images, and for its frames' images, so the default
+ * waits for the very request this is holding and the test times out (it did,
+ * on this helper's first CI run).
  */
+export const LATE_LOGO_GOTO = { waitUntil: "domcontentloaded" } as const;
+
 export async function holdTheLogo(page: Page): Promise<HeldLogo> {
   let release!: () => void;
   const released = new Promise<void>((resolve) => { release = resolve; });

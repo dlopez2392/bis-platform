@@ -2,7 +2,7 @@ import { test, expect, type Page, type BrowserContext } from "./fixtures/test";
 import { config as loadEnv } from "dotenv";
 import { serviceDb, updateCalendarSettings } from "@bis/db";
 import { openFixtureCalendar, paintedContrast, e2eAuthor } from "./support";
-import { expectALateLogoMovesNothing, holdTheLogo } from "./late-logo";
+import { expectALateLogoMovesNothing, holdTheLogo, LATE_LOGO_GOTO } from "./late-logo";
 
 // Same two paths, same reason, as every other spec that talks to Supabase
 // from the Playwright runner process directly (cleanup below), not through a
@@ -266,16 +266,21 @@ test("a stranger books, the operator sees it, the slot dies and revives", async 
     // The same brand header as the form's, above the week strip a customer is
     // about to tap. On a page of its own, opened and closed before the booking
     // below starts, so nothing about that flow's timing changes. Read-only.
-    // `late-logo.ts` says what this reproduces and what it catches.
-    const latePage = await anonContext.newPage();
-    const held = await holdTheLogo(latePage);
-    try {
-      await latePage.goto(publicPath);
-      await expectALateLogoMovesNothing(latePage, latePage, held, { below: ".bis-booking", shifts: "after-release" });
-    } finally {
-      held.release();
-      await latePage.close();
-    }
+    // `late-logo.ts` says what this reproduces and what it catches. Inside
+    // this test because the public link only exists once step 1 has switched
+    // the calendar on; a named step, so a failure here reads as the logo's and
+    // not as the booking's.
+    await test.step("a logo that arrives late moves nothing on the booking page", async () => {
+      const latePage = await anonContext!.newPage();
+      const held = await holdTheLogo(latePage);
+      try {
+        await latePage.goto(publicPath, LATE_LOGO_GOTO);
+        await expectALateLogoMovesNothing(latePage, latePage, held, { below: ".bis-booking", shifts: "after-release" });
+      } finally {
+        held.release();
+        await latePage.close();
+      }
+    });
 
     const anonPage = await anonContext.newPage();
 

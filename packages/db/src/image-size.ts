@@ -12,10 +12,11 @@
  * than guess:
  *
  * - a header this does not recognise, or one cut short;
- * - a WebP that carries EXIF. A browser turns a JPEG by its EXIF orientation,
- *   and that is handled below. Whether one turns a WebP the same way has
- *   differed between browsers, and a box reserved the wrong way round is worse
- *   than none.
+ * - a WebP or a PNG that carries EXIF. A browser turns a JPEG by its EXIF
+ *   orientation, and that is handled below. Whether one turns a WebP or a PNG
+ *   the same way has differed between browsers (Chromium turns a PNG by its
+ *   `eXIf` chunk, measured 2026-12-21), and a box reserved the wrong way round
+ *   is worse than none.
  *
  * The caller has already proven which format the bytes are (web's
  * `sniffImageType`); `contentType` only picks the parser.
@@ -45,10 +46,16 @@ function view(bytes: Uint8Array): DataView {
 }
 
 /** IHDR is always the first chunk: 8 signature bytes, 4 of length, "IHDR",
- *  then width and height as big-endian 32-bit integers. */
+ *  then width and height as big-endian 32-bit integers. The walk after it only
+ *  looks for an `eXIf` chunk, which may sit anywhere before the end (see the
+ *  header); each chunk is 4 of length, 4 of type, the data, 4 of checksum. */
 function pngSize(bytes: Uint8Array): ImageSize | null {
   if (bytes.length < 24 || !ascii(bytes, 12, "IHDR")) return null;
   const v = view(bytes);
+  for (let at = 8; at + 8 <= bytes.length; at += 12 + v.getUint32(at)) {
+    if (ascii(bytes, at + 4, "eXIf")) return null;
+    if (ascii(bytes, at + 4, "IEND")) break;
+  }
   return sane(v.getUint32(16), v.getUint32(20));
 }
 

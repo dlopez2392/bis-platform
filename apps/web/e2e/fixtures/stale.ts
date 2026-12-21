@@ -244,7 +244,7 @@ export function isStaleFixturePlan(
 }
 
 /**
- * Storage paths are `<accountId>/logo-<digest>.<ext>`, so the first segment is
+ * Storage paths are `<accountId>/logo-<digest>[-<width>x<height>].<ext>`, so the first segment is
  * the only thing tying an object to an account. An object whose account row is
  * gone is unreachable by every path in the product — nothing renders it,
  * nothing can delete it through the app — and it is public.

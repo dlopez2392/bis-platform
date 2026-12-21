@@ -2,7 +2,7 @@ import { test, expect, type Page } from "./fixtures/test";
 import { config as loadEnv } from "dotenv";
 import { serviceDb } from "@bis/db";
 import { readClientFixture, recordPage, e2eAuthor } from "./support";
-import { expectALateLogoMovesNothing, holdTheLogo } from "./late-logo";
+import { expectALateLogoMovesNothing, holdTheLogo, LATE_LOGO_GOTO } from "./late-logo";
 
 // Playwright's config passes env to the webServer, not to this process, so the
 // service-role credentials have to be loaded explicitly for setup and cleanup.
@@ -464,7 +464,7 @@ test("a logo that arrives late moves nothing in an embedded form", async ({ page
   const held = await holdTheLogo(page);
 
   try {
-    await page.goto(hostUrl);
+    await page.goto(hostUrl, LATE_LOGO_GOTO);
     const frame = page.frameLocator("#f");
     await expect(frame.getByRole("button", { name: "Submit" })).toBeVisible({ timeout: 30_000 });
     // "ever": nothing in this document may move by more than a hundredth, from
