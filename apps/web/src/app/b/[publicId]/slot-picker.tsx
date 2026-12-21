@@ -265,11 +265,16 @@ export function SlotPicker({
         })}
       </div>
 
-      {/* Both this label and the slot times below stay a placeholder until
-          `bookerTimezone` resolves client-side (I6); a non-breaking space
-          keeps the label's line height stable for that one frame. */}
+      {/* Empty until `bookerTimezone` resolves client-side (I6), and the
+          same height either way: the line's room is reserved by the sheet
+          (`min-height` on `.bis-booking-tzlabel`), not by a character here.
+          It was a placeholder character: the comment said a non-breaking
+          space, the source held an ordinary one, and an ordinary space
+          collapses to no line at all, so the label arrived after hydration
+          and pushed the times down 30px (its 18px line plus its margin,
+          which until then had collapsed into the week strip's). */}
       <p className="bis-booking-tzlabel">
-        {bookerTimezone ? strings.timezoneLabel.replace("{zone}", bookerTimezone) : " "}
+        {bookerTimezone ? strings.timezoneLabel.replace("{zone}", bookerTimezone) : null}
       </p>
 
       {!selectedSlot ? (

@@ -1,7 +1,8 @@
 import { test, expect, type Page, type BrowserContext } from "./fixtures/test";
 import { config as loadEnv } from "dotenv";
-import { serviceDb, updateCalendarSettings } from "@bis/db";
-import { openFixtureCalendar, paintedContrast, e2eAuthor } from "./support";
+import { serviceDb, updateCalendarSettings, getOrCreateCalendar } from "@bis/db";
+import { openFixtureCalendar, paintedContrast, e2eAuthor, readClientFixture } from "./support";
+import { hostInFrame, frameShifts, describeShifts } from "./embed-host";
 
 // Same two paths, same reason, as every other spec that talks to Supabase
 // from the Playwright runner process directly (cleanup below), not through a
@@ -510,5 +511,95 @@ test("a stranger books, the operator sees it, the slot dies and revives", async 
     if (anonContext) await anonContext.close().catch(() => {});
     await purgeBooking(bookerEmail);
     if (accountId) await resetCalendar(accountId);
+  }
+});
+
+test("an embedded booking page keeps its own content where it first painted it", async ({ page, baseURL }) => {
+  // Measured on bis-rgv.com/contact, 2026-12-20: about a second after the
+  // booking frame painted, the times moved down 30px and the footer with them,
+  // a layout shift of 0.0128 to 0.0307 inside the frame. Two things moved:
+  //
+  // 1. The timezone line. The visitor's zone is known only in the browser, so
+  //    the server renders the line empty; its placeholder was an ordinary
+  //    space, which collapses to no line at all, so the label appeared at
+  //    hydration and pushed everything under it down.
+  // 2. The footer. It was drawn under the loading skeleton and jumped when
+  //    the day's times replaced it, by however much taller or shorter the day
+  //    turned out to be.
+  //
+  // Both orders are FORCED here, because on a fast machine both can fall
+  // inside the first paint and a broken page would pass: the page's scripts
+  // are held back a second and a half (so the server's markup is painted
+  // before React hydrates it) and the times as long again (so the skeleton is
+  // painted before they replace it).
+  //
+  // On the per-run fixture account, never Test Client One: this switches the
+  // calendar on and gives it hours, straight through @bis/db, and puts back
+  // exactly what it found.
+  const fixture = readClientFixture();
+  test.skip(!fixture, "client fixture file missing — run through the setup project");
+  const accountId = fixture!.accountId;
+  const db = serviceDb();
+  const prior = await getOrCreateCalendar(db, accountId, "e2e");
+  // Every day, all day, no notice: today always has times to show unless the
+  // run lands in the day's last hour, and the page has to hold still either way.
+  const allWeek = Object.fromEntries(HOURS_DAYS.map((day) => [day, [["00:00", "24:00"]]])) as Record<string, [string, string][]>;
+
+  try {
+    await updateCalendarSettings(db, accountId, {
+      enabled: true, openHours: allWeek, minNoticeHours: 0, slotDurationMinutes: 60, bufferMinutes: 0,
+    }, "e2e");
+
+    // 364px: the frame bis-rgv.com gives it, and the width the shift was measured at.
+    const bookingPath = `/b/${prior.public_id}`;
+    const { hostUrl, frame } = await hostInFrame(page, baseURL, bookingPath, 364);
+    await page.route("**/_next/static/**/*.js", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    });
+    // The times arrive by server action: a POST to the page's own address.
+    await page.route((url) => url.pathname === bookingPath, async (route) => {
+      if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    });
+
+    await page.goto(hostUrl);
+    const footer = frame.locator(".bis-booking-poweredby");
+    // The server's own markup, before any script has run.
+    await expect(frame.locator(".bis-booking-skeletons")).toBeVisible({ timeout: 30_000 });
+    const timesTop = async () => Math.round((await frame.locator(".bis-booking-slotarea").boundingBox())!.y);
+    const before = await timesTop();
+
+    // Hydrated: the timezone line has its words, and the times are still on
+    // their way. MUTATION: drop the `:has(.bis-booking-skeletons)` rule from
+    // booking-css.ts and the footer is drawn under the skeleton — this FAILS.
+    await expect(frame.locator(".bis-booking-tzlabel")).toContainText("Times shown in", { timeout: 30_000 });
+    await expect(frame.locator(".bis-booking-skeletons")).toBeVisible();
+    await expect(footer).toBeHidden();
+    // MUTATION: take `min-height` off `.bis-booking-tzlabel` — this FAILS, 30px lower.
+    expect(await timesTop(), "where the times sit, before and after hydration").toBe(before);
+
+    // The answer for today, whatever it is: times, or the empty day's box.
+    await expect(frame.locator(".bis-booking-skeletons")).toHaveCount(0, { timeout: 30_000 });
+    await expect(footer).toBeVisible();
+    // Give the frame the frames it needs to report what that last change moved.
+    await page.waitForTimeout(1_000);
+
+    const shifts = await frameShifts(frame);
+    // The old page scored 0.0168 here for the timezone line alone.
+    expect(Math.max(0, ...shifts.map((shift) => shift.value)), describeShifts(shifts)).toBeLessThanOrEqual(0.01);
+    expect(shifts.flatMap((shift) => shift.moved).filter((moved) => /bis-booking-(slotarea|poweredby)/.test(moved)),
+      "neither the times nor the footer moved at all").toEqual([]);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    // Logged, not thrown, for the reason `purgeBooking` gives.
+    try {
+      await updateCalendarSettings(db, accountId, {
+        enabled: prior.enabled, openHours: prior.open_hours, minNoticeHours: prior.min_notice_hours,
+        slotDurationMinutes: prior.slot_duration_minutes, bufferMinutes: prior.buffer_minutes,
+      }, "e2e-cleanup");
+    } catch (e) {
+      console.error(`booking e2e cleanup: calendar restore for ${accountId} failed: ${String(e)}`);
+    }
   }
 });
