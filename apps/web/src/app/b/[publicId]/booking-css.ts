@@ -11,7 +11,7 @@
  * that file's.
  */
 // Every themeable value rides the same `var(--token, <fallback>)` convention
-// `f/[publicId]/form.css` established — an unthemed account renders exactly
+// `f/[publicId]/form-css.ts` established — an unthemed account renders exactly
 // these fallbacks, a themed one inherits the tokens `publicFormTheme` already
 // put on `<main>` in page.tsx. Embedded here rather than a new stylesheet:
 // this route has no other CSS file, and this is the one client component on
@@ -20,14 +20,14 @@
 // `page.tsx` renders as this component's sibling.
 export const BOOKING_CSS = `
 /* --public-measure is this page's own column width, read by the shared brand
-   header in styles/public-brand.css. The header is a SIBLING of .bis-booking,
+   header in components/public-brand-css.ts. The header is a SIBLING of .bis-booking,
    not a child, so without it the client's logo hung at the far left while the
    column it heads sat centred — the bug /f had already fixed for itself. The
    three .bis-booking-brand* rules that used to live here moved to that shared
    sheet along with the form's copies of them.
 
    Everything themeable still rides the same var(--token, <fallback>)
-   convention that f/[publicId]/form.css established. Tints are derived from
+   convention that f/[publicId]/form-css.ts established. Tints are derived from
    those same tokens with color-mix rather than introduced as new literals, so
    a client's accent colours the selected day, the today dot and the focus
    ring without anyone adding a token per shade. */

@@ -10,7 +10,6 @@ import { isBookingToken } from "@/lib/booking/links";
 import { normalizeLocale, publicTabTitle } from "@/lib/forms/public-strings";
 import { bookingStrings } from "@/lib/booking/public-strings";
 import { PublicBrand } from "@/components/public-brand";
-import "@/styles/public-brand.css";
 import { BOOKING_CSS } from "../../booking-css";
 import { UNBRANDED } from "../../data";
 import { loadMoveContext, loadMoveContextSafe, moveState, scrubToken, type MoveContext } from "./data";

@@ -7,7 +7,6 @@ import { loggableError } from "@/lib/loggable-error";
 import { readUnsubscribeToken, emailStateOf, pageStateOf } from "@/lib/consent/unsubscribe";
 import type { UnsubscribeState } from "@/lib/consent/unsubscribe-copy";
 import { UnsubscribeForm } from "./unsubscribe-form";
-import "@/styles/public-brand.css";
 
 export const dynamic = "force-dynamic";
 

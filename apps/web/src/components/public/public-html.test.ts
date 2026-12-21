@@ -40,4 +40,28 @@ describe("PublicHtml — the shell app/f, app/b and app/c share", () => {
     expect(markup).toContain("margin:0");
     expect(markup).toContain("content");
   });
+
+  // The public form's layout must not wait on a stylesheet REQUEST: until a
+  // linked sheet lands the page is unstyled markup, and a frame laid out in
+  // that window is counted as a layout shift when the sheet arrives
+  // (`f/[publicId]/form-css.ts`). So a tree's sheet is text in <head>, ahead
+  // of everything it styles. MUTATION: drop `href`/`precedence` from the
+  // <style> in public-html.tsx and it stays in <body> — this FAILS.
+  it("puts a tree's own css in <head> as text, ahead of the content, and links nothing", () => {
+    const markup = renderToStaticMarkup(
+      createElement(PublicHtml, { lang: "en", css: ".bis-probe { padding: 16px; }" },
+        createElement("p", null, "content")),
+    );
+    const head = markup.slice(markup.indexOf("<head>"), markup.indexOf("</head>"));
+    expect(head).toContain(".bis-probe { padding: 16px; }");
+    expect(markup.indexOf(".bis-probe")).toBeLessThan(markup.indexOf("content"));
+    expect(markup).not.toContain('rel="stylesheet"');
+  });
+
+  it("renders no style tag at all for a tree that passes no css", () => {
+    const markup = renderToStaticMarkup(
+      createElement(PublicHtml, { lang: "en" }, createElement("p", null, "content")),
+    );
+    expect(markup).not.toContain("<style");
+  });
 });

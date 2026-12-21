@@ -9,7 +9,6 @@ import { normalizeLocale, publicTabTitle } from "@/lib/forms/public-strings";
 import { bookingStrings } from "@/lib/booking/public-strings";
 import { scrubToken } from "@/lib/booking/links";
 import { PublicBrand } from "@/components/public-brand";
-import "@/styles/public-brand.css";
 import { loadBooking, loadBookingSafe } from "./data";
 import { CancelForm } from "./cancel-form";
 import { loadMoveContextSafe, moveState } from "../../move/[token]/data";
@@ -242,7 +241,7 @@ export default async function CancelBookingPage({
 // already put on `<main>` above.
 const CANCEL_CSS = `
 /* --public-measure: this page's own column width, read by the shared brand
-   header (styles/public-brand.css). Same sibling-not-child reasoning as the
+   header (components/public-brand-css.ts). Same sibling-not-child reasoning as the
    booking page's own rule — see booking-page.tsx. */
 .bis-cancel-page { background: var(--background, transparent); min-height: 100vh; --public-measure: 480px; }
 .bis-cancel {

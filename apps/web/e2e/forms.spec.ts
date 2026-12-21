@@ -307,6 +307,127 @@ test("an embedded form asks for enough height to show its Submit button", async 
   }
 });
 
+test("an embedded form lays out from its own document, and nothing in it shifts while stylesheets load", async ({ page, baseURL }) => {
+  // The form's layout lived in two linked stylesheets. Until they landed the
+  // document was a brand name on an 18px line, six inline labels and a VISIBLE
+  // honeypot row; when they landed the whole form moved. Chrome holds its
+  // first paint for a linked sheet, but a frame's first LAYOUT is not held in
+  // every build: behind a host page that is already producing frames (a real
+  // site pulses a skeleton while the form loads) the headless shell lays the
+  // frame out unstyled first, and the layout-shift metric counts the change:
+  // 0.968 inside the frame, CLS 0.106 on bis-rgv.com/contact, from a page whose
+  // own content never moved. The sheets now travel in the document
+  // (`f/[publicId]/form-css.ts`, `components/public-brand-css.ts`).
+  //
+  // Hosted the way a client's site hosts it: a page that was NAVIGATED to (a
+  // `setContent` host does not reproduce it) and keeps producing frames. The
+  // host is answered here, on the app's own origin, and never reaches the app.
+  //
+  // On the per-run fixture account, never Test Client One: this writes a form
+  // row, inserted directly as the test above does.
+  const fixture = readClientFixture();
+  test.skip(!fixture, "client fixture file missing — run through the setup project");
+  const db = serviceDb();
+  const publicId = `e2es${Date.now()}`;
+  const { error } = await db.from("forms").insert({
+    account_id: fixture!.accountId, public_id: publicId, name: `E2E Embed Shift ${publicId}`,
+    status: "published",
+    fields: [
+      { key: "first_name", kind: "core.first_name", label: "First name", required: true },
+      { key: "email", kind: "core.email", label: "Email", required: true },
+      { key: "message", kind: "message", label: "Message", required: false },
+    ],
+  });
+  expect(error, error?.message).toBeNull();
+
+  const FRAME_WIDTH = 349;
+  const hostUrl = new URL("/__e2e-embed-host", baseURL).href;
+  await page.route(hostUrl, (route) => route.fulfill({
+    contentType: "text/html",
+    body: `<!doctype html><body style="margin:0">
+      <div id="tick" style="height:20px"></div>
+      <iframe id="f" src="${new URL(`/f/${publicId}`, baseURL).href}" style="width:${FRAME_WIDTH}px;height:560px;border:0"></iframe>
+      <script>let n = 0; (function loop() {
+        document.getElementById("tick").style.width = (n++ % 50) + "px"; requestAnimationFrame(loop);
+      })();</script>
+    </body>`,
+  }));
+  // The fixture account has a LOGO, and /f reserves no height for one (the
+  // documented gap in `public-brand-css.ts`): the brand row grows when the
+  // image lands, whenever that is. That is a different shift from the one this
+  // test pins, and its timing is the network's, so the logo is refused in both
+  // steps and the row is the brand name's own height throughout.
+  await page.route((url) => url.pathname.includes("/storage/v1/object/"), (route) => route.abort());
+  // Runs in the frame too: every layout shift the form's own document reports.
+  await page.addInitScript(() => {
+    const shifts: number[] = [];
+    (window as unknown as { __shifts: number[] }).__shifts = shifts;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) shifts.push((entry as unknown as { value: number }).value);
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+
+  const frame = page.frameLocator("#f");
+  const layout = () => frame.locator("html").evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const hp = box(".bis-form-hp"), row = box(".bis-form-row"), brand = box(".bis-brand"), form = box(".bis-form");
+    return {
+      honeypotRight: Math.round(hp.right), rowLeft: Math.round(row.left), rowWidth: Math.round(row.width),
+      formTop: Math.round(form.top - brand.top),
+      rowDisplay: getComputedStyle(document.querySelector(".bis-form-row")!).display,
+      shifts: (window as unknown as { __shifts: number[] }).__shifts,
+    };
+  });
+
+  try {
+    // 1. Every stylesheet SLOW, behind a host that keeps drawing: the window in
+    // which the frame used to be laid out unstyled. Whatever is still linked
+    // (the font sheet) may arrive late; nothing may move by more than a
+    // hundredth when it does. The old page scored 0.89 to 0.97 here. FIRST, and
+    // on a fresh page, on purpose: a second visit to the same host address does
+    // not reproduce it.
+    await page.route("**/*.css", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    });
+    await page.goto(hostUrl);
+    await expect(frame.getByRole("button", { name: "Submit" })).toBeVisible({ timeout: 30_000 });
+    // The header has to be there, or half of what used to move is not on the page.
+    await expect(frame.locator(".bis-brand")).toBeVisible();
+    // Every sheet the document still links has landed (today that is the font
+    // sheet alone; true at once for a page that links none) ...
+    await expect.poll(() => frame.locator("html").evaluate(() =>
+      [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].every((link) => link.sheet !== null),
+    ), { message: "the delayed stylesheets never finished loading", timeout: 15_000 }).toBe(true);
+    // ... and the frame has had the frames it needs to react: the restyle, and
+    // the web font the sheet names (the fixture's is the serif) swapping in.
+    await page.waitForTimeout(1_000);
+    const styled = await layout();
+    expect(Math.max(0, ...styled.shifts), `layout shifts inside the frame: ${styled.shifts.join(", ") || "none"}`)
+      .toBeLessThanOrEqual(0.01);
+
+    // 2. Every stylesheet request REFUSED: whatever lays the form out has to be
+    // in the document already, in any browser. MUTATION: link the form's sheet
+    // again (import a .css file from page.tsx instead of passing `css` to
+    // PublicHtml) and the honeypot row is on screen at x=0 — this FAILS.
+    await page.unroute("**/*.css");
+    await page.route("**/*.css", (route) => route.abort());
+    await page.goto(hostUrl);
+    await expect(frame.getByRole("button", { name: "Submit" })).toBeVisible({ timeout: 30_000 });
+    const bare = await layout();
+    expect(bare.honeypotRight, "the honeypot row is off-screen with no stylesheet at all").toBeLessThan(0);
+    expect(bare.rowDisplay).toBe("flex");
+    expect(bare.rowLeft, "the form's own 16px padding").toBe(16);
+    expect(bare.rowWidth).toBe(FRAME_WIDTH - 32);
+    expect(bare.formTop, "the brand row is its padded height, not a bare line of text").toBeGreaterThan(30);
+    // And the sheets that did arrive in step 1 changed nothing about where the form sits.
+    expect({ ...bare, shifts: [] }).toEqual({ ...styled, shifts: [] });
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await db.from("forms").delete().eq("public_id", publicId);
+  }
+});
+
 test("a honeypot submission looks like success and creates nothing", async ({ page }) => {
   const stamp = Date.now();
   const formName = `E2E Spam ${stamp}`;

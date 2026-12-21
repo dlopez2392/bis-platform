@@ -39,7 +39,7 @@ const CTA_MIN_RATIO = 3;
 const UNTHEMED_SURFACE = "#ffffff";
 
 /**
- * The validation red `form.css` has always used, and the reason it needs a
+ * The validation red `form-css.ts` has always used, and the reason it needs a
  * token at all now.
  *
  * It is 6.1:1 on a light page and **2.93:1 on all three dark ramps** — under
@@ -53,13 +53,13 @@ const UNTHEMED_SURFACE = "#ffffff";
 const FORM_ERROR = "#b91c1c";
 
 /**
- * The literals `form.css` keeps as its own `var(--token, …)` fallbacks, so an
+ * The literals `form-css.ts` keeps as its own `var(--token, …)` fallbacks, so an
  * unthemed form renders exactly as it did before this module existed.
  *
  * They live here as well as in the stylesheet because two copies of a value
  * in two languages is precisely how `brand_type` stayed inert for the whole
  * of M4a: nothing crossed between the TypeScript and the CSS, so nothing
- * could go red. `public-form-theme.test.ts` reads form.css and pins every one
+ * could go red. `public-form-theme.test.ts` reads form-css.ts and pins every one
  * of these.
  */
 export const FORM_CSS_FALLBACKS = {
@@ -238,14 +238,14 @@ export function publicFormTheme(
   // A hint stands in for a mode nobody fixed. Setting it here, on the inputs,
   // is what makes an otherwise unthemed account engage the theme for a host
   // that asked — the same rule as any other single control — so a dark host
-  // page gets the default ramp's dark set rather than form.css's light
+  // page gets the default ramp's dark set rather than form-css.ts's light
   // fallbacks painted onto it.
   const inputs = hostMode && (stored.mode === null || stored.mode === "follow")
     ? { ...stored, mode: hostMode }
     : stored;
   const light = deriveTheme(inputs, "light");
 
-  // No theme controls set. The token set is absent entirely and form.css's own
+  // No theme controls set. The token set is absent entirely and form-css.ts's own
   // fallbacks stand, so the page renders as it did before M4b — with the one
   // deliberate exception that the CTA is now lifted against the white it sits
   // on, which changes only those brand colours that could not be seen against
