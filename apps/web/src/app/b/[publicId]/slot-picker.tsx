@@ -283,8 +283,10 @@ export function SlotPicker({
           {loadingSlots || !bookerTimezone ? (
             /* Skeletons shaped like the slots they stand in for. The bars are
                decorative; the sentence is the announcement, so the wrapper
-               itself must NOT be aria-hidden. */
-            <div className="bis-booking-skeletons" role="status">
+               itself must NOT be aria-hidden. `is-first` until the first
+               answer of this visit arrives: the sheet keeps the footer back
+               for that one load, and never again after it. */
+            <div className={`bis-booking-skeletons${fetched === null ? " is-first" : ""}`} role="status">
               {Array.from({ length: 8 }, (_, i) => (
                 <span key={i} className="bis-booking-skeleton" aria-hidden="true" />
               ))}

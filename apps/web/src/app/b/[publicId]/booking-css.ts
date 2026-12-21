@@ -153,13 +153,16 @@ export const BOOKING_CSS = `
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
 }
-/* The footer waits for the times. The skeleton cannot know how tall the day
-   will be, so the footer used to be drawn under it and then jump when the
-   times arrived. Hidden, not removed: its room stays, so an embedding page is
-   not resized twice. The footer ONLY: the move page's "cancel instead" link
-   sits under the times too, and a way out must never depend on a script
-   having run. */
-.bis-booking:has(.bis-booking-skeletons) .bis-booking-poweredby { visibility: hidden; }
+/* On the first load the footer waits for the times. The skeleton cannot know
+   how tall the day will be, so the footer used to be drawn under it and then
+   jump when the times arrived, with nobody having touched the page. Hidden,
+   not removed: its room stays, so an embedding page is not resized twice.
+   The FIRST load only (.is-first): after a day is tapped the footer stays
+   put and visible, as it always has. The footer ONLY: the move page's
+   "cancel instead" link sits under the times too, and a way out must never
+   depend on a script having run. The cost is that a visitor with scripts off,
+   who cannot book here anyway, no longer sees "Powered by BIS". */
+.bis-booking:has(.bis-booking-skeletons.is-first) .bis-booking-poweredby { visibility: hidden; }
 
 /* --- S-47d: the closed-business notice ------------------------------------
    Shown above the picker when the switch or a planned closed day is in

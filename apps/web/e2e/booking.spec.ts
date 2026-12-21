@@ -530,8 +530,8 @@ test("an embedded booking page keeps its own content where it first painted it",
   // Both orders are FORCED here, because on a fast machine both can fall
   // inside the first paint and a broken page would pass: the page's scripts
   // are held back a second and a half (so the server's markup is painted
-  // before React hydrates it) and the times as long again (so the skeleton is
-  // painted before they replace it).
+  // before React hydrates it) and the times three seconds more (so the
+  // skeleton is painted, and looked at here, before they replace it).
   //
   // On the per-run fixture account, never Test Client One: this switches the
   // calendar on and gives it hours, straight through @bis/db, and puts back
@@ -559,7 +559,7 @@ test("an embedded booking page keeps its own content where it first painted it",
     });
     // The times arrive by server action: a POST to the page's own address.
     await page.route((url) => url.pathname === bookingPath, async (route) => {
-      if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 1_500));
+      if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 3_000));
       await route.continue();
     });
 
@@ -571,8 +571,9 @@ test("an embedded booking page keeps its own content where it first painted it",
     const before = await timesTop();
 
     // Hydrated: the timezone line has its words, and the times are still on
-    // their way. MUTATION: drop the `:has(.bis-booking-skeletons)` rule from
-    // booking-css.ts and the footer is drawn under the skeleton — this FAILS.
+    // their way. MUTATION: drop the `:has(.bis-booking-skeletons.is-first)`
+    // rule from booking-css.ts and the footer is drawn under the skeleton —
+    // this FAILS.
     await expect(frame.locator(".bis-booking-tzlabel")).toContainText("Times shown in", { timeout: 30_000 });
     await expect(frame.locator(".bis-booking-skeletons")).toBeVisible();
     await expect(footer).toBeHidden();
