@@ -23,6 +23,8 @@
  * The prose lives in TypeScript comments between the rules, so none of it is
  * sent to a client's customer.
  */
+import { LOGO_MAX_HEIGHT, LOGO_MAX_WIDTH } from "@/lib/branding/logo-box";
+
 export const PUBLIC_BRAND_CSS = [
   // THE MEASURE. The brand header is a SIBLING of the column it heads, not a
   // child, so it needs that column's own width or the logo hangs to the left
@@ -39,34 +41,53 @@ export const PUBLIC_BRAND_CSS = [
   max-width: var(--public-measure, 34rem);
   margin-inline: auto;
 }`,
-  // Reserve the logo's height before it loads. The <img> carries no
-  // width/height (the upload's dimensions are unknown), so without this the
-  // row grows the moment the image arrives and shoves everything below it
-  // down: on the booking page that is the week strip, moving under a finger
-  // already reaching for a day. Costs nothing when there is no logo: `:has()`
-  // only matches when one is rendered.
+  // A logo that has not arrived yet must not move the page when it does.
+  //
+  // SINCE 2026-12-21 THE LOGO RESERVES ITS OWN BOX. An upload's stored name
+  // carries the picture's size, and `PublicBrand` puts the box that size takes
+  // under the two caps below on the <img> as `width` and `height`
+  // (`lib/branding/logo-box.ts`). The row is its final height and the brand
+  // name is in its final place from the first layout, on every surface. That
+  // fixed what a reserved HEIGHT alone could not: with the width unknown the
+  // name still rewrapped onto a second line when a wide logo landed (measured
+  // 2026-12-20 on /f in a 349px frame: one layout shift of 0.23, the form
+  // pushed down 25px).
+  //
+  // The rule below is older and stays exactly as it was. It is the whole of
+  // the protection for a logo WITHOUT a size (one stored before that date and
+  // not uploaded again since, or one whose size could not be read), and it
+  // covers only the booking flow, where the week strip would otherwise move
+  // under a finger already reaching for a day. It also sets how tall the
+  // booking flow's brand row IS for a logo under 40px, which is why it is not
+  // narrowed to unsized logos: doing that would shorten a live page's header
+  // by up to 14px for no gain. And it is still not widened to /f, which never
+  // reserved anything: that would GROW /f's row for every logo that renders
+  // under 40px tall. Costs nothing when there is no logo: `:has()` only
+  // matches when one is rendered.
   //
   // 40px of CONTENT height: these routes load no globals.css and so no
   // border-box reset, which is what makes this the logo's full cap rather
   // than the cap minus the padding above.
-  //
-  // SCOPED TO THE BOOKING FLOW, and it must stay that way. /b had a fixed
-  // 28x28 box and lost it converging on the form's rules, so this restores
-  // what it had. /f never reserved anything: adding it there would GROW its
-  // brand row for every logo that renders under 40px tall, a visible change
-  // to a live surface. /f has the same latent shift and deserves the same
-  // fix, in a change that owns that consequence rather than smuggling it in.
-  // Do not widen this selector to `.bis-brand` without doing that.
   `.bis-booking-page .bis-brand:has(.bis-brand-logo),
-.bis-cancel-page .bis-brand:has(.bis-brand-logo) { min-height: 40px; }`,
+.bis-cancel-page .bis-brand:has(.bis-brand-logo) { min-height: ${LOGO_MAX_HEIGHT}px; }`,
   // Capped in both directions so a large upload cannot dominate the page a
   // customer came to in order to book, or to fill in a form.
+  //
+  // No `width` or `height` here on purpose. They used to be `auto`, which an
+  // author rule wins over the <img>'s own attributes with, and the attributes
+  // are now what reserves the box. `flex: none` because a box with a stated
+  // width is one a flex row may squeeze, and the brand name beside it is the
+  // thing that should give way: it wraps, a logo does not.
   `.bis-brand-logo {
-  max-height: 40px;
-  max-width: 180px;
+  max-height: ${LOGO_MAX_HEIGHT}px;
+  max-width: ${LOGO_MAX_WIDTH}px;
+  flex: none;
+  object-fit: contain;
+}`,
+  // A logo without a size keeps the rule it has always had, word for word.
+  `.bis-brand-logo:not([width]) {
   width: auto;
   height: auto;
-  object-fit: contain;
 }`,
   `.bis-brand-name {
   font-size: 17px;

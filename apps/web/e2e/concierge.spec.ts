@@ -10,6 +10,7 @@ import {
 import { conciergeStrings } from "../src/lib/concierge/strings";
 import { signRenderToken, RENDER_TOKEN_FIELD } from "../src/lib/forms/guards";
 import { e2eAuthor, hexOf } from "./support";
+import { expectALateLogoMovesNothing, holdTheLogo } from "./late-logo";
 import { m } from "../src/lib/messages";
 
 // Same two paths, same reason, as every other spec that talks to Supabase from
@@ -228,6 +229,23 @@ test("the address the snippet points at renders this client's own greeting", asy
   // The composer is open for business: `ended` has not been set by anything.
   await expect(page.locator("#bis-concierge-input")).toBeEnabled();
   await expect(page.getByRole("button", { name: conciergeStrings("en").send })).toBeVisible();
+});
+
+test("a logo that arrives late moves nothing on the chat page", async ({ page }) => {
+  // The chat draws the same brand header as the form, in its own header row
+  // beside the close button. `late-logo.ts` says what this reproduces and what
+  // it catches. Read-only: it opens the page and sends nothing.
+  test.skip(!widget, skipReason);
+  const held = await holdTheLogo(page);
+  try {
+    await page.goto(`/c/${widget!.publicId}`);
+    await expect(page.getByText(GREETING)).toBeVisible();
+    // The conversation is what a growing header would push down.
+    await expectALateLogoMovesNothing(page, page, held, { below: ".bis-concierge-log", shifts: "after-release" });
+  } finally {
+    held.release();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
 });
 
 // Item 5 (Branch 2 hardening) — the one render assertion the repo lacked.

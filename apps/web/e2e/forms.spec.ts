@@ -2,6 +2,7 @@ import { test, expect, type Page } from "./fixtures/test";
 import { config as loadEnv } from "dotenv";
 import { serviceDb } from "@bis/db";
 import { readClientFixture, recordPage, e2eAuthor } from "./support";
+import { expectALateLogoMovesNothing, holdTheLogo } from "./late-logo";
 
 // Playwright's config passes env to the webServer, not to this process, so the
 // service-role credentials have to be loaded explicitly for setup and cleanup.
@@ -352,11 +353,11 @@ test("an embedded form lays out from its own document, and nothing in it shifts 
       })();</script>
     </body>`,
   }));
-  // The fixture account has a LOGO, and /f reserves no height for one (the
-  // documented gap in `public-brand-css.ts`): the brand row grows when the
-  // image lands, whenever that is. That is a different shift from the one this
-  // test pins, and its timing is the network's, so the logo is refused in both
-  // steps and the row is the brand name's own height throughout.
+  // The fixture account has a LOGO. What a logo does when it lands is a
+  // different shift from the one this test pins, with a test of its own (the
+  // next one), so it is refused in both steps here: this one is about
+  // stylesheets alone, and the two layouts it compares must not depend on
+  // when, or whether, a picture arrived.
   await page.route((url) => url.pathname.includes("/storage/v1/object/"), (route) => route.abort());
   // Runs in the frame too: every layout shift the form's own document reports.
   await page.addInitScript(() => {
@@ -423,6 +424,54 @@ test("an embedded form lays out from its own document, and nothing in it shifts 
     // And the sheets that did arrive in step 1 changed nothing about where the form sits.
     expect({ ...bare, shifts: [] }).toEqual({ ...styled, shifts: [] });
   } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await db.from("forms").delete().eq("public_id", publicId);
+  }
+});
+
+test("a logo that arrives late moves nothing in an embedded form", async ({ page, baseURL }) => {
+  // The other shift a client's site saw from this form (2026-12-20: 0.23 in
+  // the frame, the form pushed down 25px), and unlike the stylesheet one it
+  // was a real paint-level move in every browser. The helper says how it is
+  // reproduced and what mutations it catches (`late-logo.ts`).
+  //
+  // Hosted as the test above hosts it, at a width a client's column really is:
+  // narrow enough that the brand name has to share the row with the logo.
+  //
+  // On the per-run fixture account, never Test Client One: this writes a form
+  // row, inserted directly as the tests above do.
+  const fixture = readClientFixture();
+  test.skip(!fixture, "client fixture file missing — run through the setup project");
+  const db = serviceDb();
+  const publicId = `e2el${Date.now()}`;
+  const { error } = await db.from("forms").insert({
+    account_id: fixture!.accountId, public_id: publicId, name: `E2E Late Logo ${publicId}`,
+    status: "published",
+    fields: [
+      { key: "first_name", kind: "core.first_name", label: "First name", required: true },
+      { key: "email", kind: "core.email", label: "Email", required: true },
+    ],
+  });
+  expect(error, error?.message).toBeNull();
+
+  const hostUrl = new URL("/__e2e-late-logo-host", baseURL).href;
+  await page.route(hostUrl, (route) => route.fulfill({
+    contentType: "text/html",
+    body: `<!doctype html><body style="margin:0">
+      <iframe id="f" src="${new URL(`/f/${publicId}`, baseURL).href}" style="width:349px;height:560px;border:0"></iframe>
+    </body>`,
+  }));
+  const held = await holdTheLogo(page);
+
+  try {
+    await page.goto(hostUrl);
+    const frame = page.frameLocator("#f");
+    await expect(frame.getByRole("button", { name: "Submit" })).toBeVisible({ timeout: 30_000 });
+    // "ever": nothing in this document may move by more than a hundredth, from
+    // its first frame to the one after the logo lands.
+    await expectALateLogoMovesNothing(page, frame, held, { below: ".bis-form", shifts: "ever" });
+  } finally {
+    held.release();
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await db.from("forms").delete().eq("public_id", publicId);
   }

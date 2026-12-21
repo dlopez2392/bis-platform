@@ -177,9 +177,10 @@ export function BookingPage({
 
     const observer = new ResizeObserver(post);
     observer.observe(node);
-    // The brand row too: its logo has no intrinsic dimensions, so it resizes
-    // when the image finally loads — after this effect first ran — and that
-    // changes where this column's bottom edge sits.
+    // The brand row too: a logo stored without its size (any uploaded before
+    // 2026-12-21) reserves no box, so the row resizes when the image finally
+    // loads, after this effect first ran, and that changes where this
+    // column's bottom edge sits.
     // Scoped to this column's own parent rather than the whole document: the
     // brand row is its immediate sibling, and a document-wide lookup would
     // happily bind to some other subtree's copy.

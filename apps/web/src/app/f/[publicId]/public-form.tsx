@@ -81,8 +81,9 @@ export function PublicForm({
     post();
     const observer = new ResizeObserver(post);
     observer.observe(node);
-    // The brand row too: a logo has no intrinsic size, so it grows when the
-    // image loads — after this first ran — and pushes the form down with it.
+    // The brand row too: a logo stored without its size (any uploaded before
+    // 2026-12-21) reserves no box, so the row grows when the image loads,
+    // after this first ran, and pushes the form down with it.
     // Scoped to the form's own parent, where page.tsx renders the header.
     const brand = node.parentElement?.querySelector(".bis-brand");
     if (brand) observer.observe(brand);

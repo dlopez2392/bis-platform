@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { emit } from "./events";
+import { imageSize } from "./image-size";
 
 const BUCKET = "brand-logos";
 
@@ -32,6 +33,26 @@ const EXT: Record<string, string> = {
  * Re-uploading identical bytes lands on the same path, which `upsert` makes
  * idempotent. The caller is responsible for removing the account's previous
  * object once the new path is committed — see removeBrandLogo.
+ *
+ * THE NAME ALSO CARRIES THE PICTURE'S SIZE (since 2026-12-21):
+ * `logo-<digest>-<width>x<height>.<ext>`, the size a browser draws it at, read
+ * from the bytes by `imageSize`. The public brand header reads it back out of
+ * the URL and reserves the logo's box before the image arrives; without it the
+ * row grew and the brand name rewrapped when a slow logo landed (a layout
+ * shift of 0.23 in an embedded form). In the name, not in two new columns,
+ * because the size is a fact about the BYTES, exactly as the digest is:
+ *
+ * - it can never disagree with the image. Whatever sets `brand_logo_path`
+ *   (a save, "Remove logo"'s Undo restoring an old path, the demo seed) moves
+ *   the size with it in the one write; columns would be a second thing for
+ *   each of those to remember.
+ * - every surface that already has the path has the size: no read to widen,
+ *   no grant, no migration.
+ *
+ * When the size cannot be read the name is the old shape, `logo-<digest>.<ext>`,
+ * and the header reserves nothing, as before. The same is true of every logo
+ * stored before this change until it is uploaded again. An upload is never
+ * refused over its size.
  */
 export async function uploadBrandLogo(
   db: SupabaseClient, accountId: string, bytes: Uint8Array, contentType: string,
@@ -39,7 +60,9 @@ export async function uploadBrandLogo(
   const ext = EXT[contentType];
   if (!ext) throw new Error(`uploadBrandLogo: unsupported content type ${contentType}`);
   const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-  const path = `${accountId}/logo-${digest}.${ext}`;
+  const size = imageSize(bytes, contentType);
+  const name = size ? `logo-${digest}-${size.width}x${size.height}` : `logo-${digest}`;
+  const path = `${accountId}/${name}.${ext}`;
   const { error } = await db.storage.from(BUCKET).upload(path, bytes, {
     contentType,
     upsert: true,

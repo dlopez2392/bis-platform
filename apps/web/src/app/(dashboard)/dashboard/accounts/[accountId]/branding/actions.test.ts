@@ -422,6 +422,24 @@ describe("restoreBrandLogoAction — the Undo of removeBrandLogoAction", () => {
     expect(dbMocks.logoExists).not.toHaveBeenCalled();
   });
 
+  // Since 2026-12-21 an upload's name also carries the picture's size
+  // (packages/db/src/branding.ts). Undo has to accept that shape, or "Remove
+  // logo" could never be undone for a logo uploaded from then on.
+  it("restores a path whose name carries the picture's size (mutation: drop the optional size group from the regex → FAILS)", async () => {
+    const path = "acct_1/logo-0123456789abcdef-300x90.png";
+    expect(await restoreBrandLogoAction("acct_1", "en", path)).toEqual({ ok: true });
+    expect(dbMocks.restoreBrandLogoIfCleared).toHaveBeenCalledWith(dbForRequestInstance, "acct_1", path, "user_1");
+  });
+
+  it("refuses a size that is not two plain numbers, without touching Storage", async () => {
+    for (const name of ["logo-0123456789abcdef-300x.png", "logo-0123456789abcdef-0x90.png",
+                        "logo-0123456789abcdef-300x90x2.png", "logo-0123456789abcdef-300x90/../x.png"]) {
+      expect(await restoreBrandLogoAction("acct_1", "en", `acct_1/${name}`), name)
+        .toEqual({ ok: false, error: m["branding.saveFailed"] });
+    }
+    expect(dbMocks.logoExists).not.toHaveBeenCalled();
+  });
+
   it("refuses a path outside the account's own folder, without writing (mutation: drop the prefix check → FAILS)", async () => {
     expect(await restoreBrandLogoAction("acct_1", "en", "acct_2/logo-0123456789abcdef.png"))
       .toEqual({ ok: false, error: m["branding.saveFailed"] });

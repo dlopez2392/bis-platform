@@ -76,8 +76,10 @@ describe("demo tenant seeder", () => {
       expect(account!.brand_neutral).toBeNull();
       // The logo really made it into storage, and under this account's own
       // prefix — the path is content-addressed and account-scoped, which is
-      // also why the teardown has to remove it explicitly.
-      expect(account!.brand_logo_path).toMatch(new RegExp(`^${accountId}/logo-[0-9a-f]{16}\\.jpg$`));
+      // also why the teardown has to remove it explicitly. The name carries
+      // the picture's size too (uploadBrandLogo): a seeded tenant's public
+      // pages reserve the logo's box like any other's.
+      expect(account!.brand_logo_path).toMatch(new RegExp(`^${accountId}/logo-[0-9a-f]{16}-\\d+x\\d+\\.jpg$`));
       // No recipients: the weekly report's own switch, on top of the flag.
       expect(account!.report_emails).toEqual([]);
 

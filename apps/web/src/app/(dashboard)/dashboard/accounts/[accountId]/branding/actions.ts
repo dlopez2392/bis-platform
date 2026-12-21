@@ -210,8 +210,10 @@ export async function setBrandingAction(
 }
 
 /**
- * uploadBrandLogo's exact output shape (packages/db/src/branding.ts):
- * `${accountId}/logo-<16 lowercase hex>.<png|jpg|webp>`. Anchored at both
+ * uploadBrandLogo's exact output shapes (packages/db/src/branding.ts):
+ * `${accountId}/logo-<16 lowercase hex>-<width>x<height>.<png|jpg|webp>`,
+ * and the same without the size for a logo stored before 2026-12-21 or one
+ * whose size could not be read. Anchored at both
  * ends against the ACCOUNT'S OWN id — not merely a `startsWith` prefix — so
  * a path like `acct_1/../acct_2/logo-abc.png` (which a URL normalizes into
  * the OTHER account's object; a near-Critical review finding, 2026-10-04)
@@ -222,7 +224,8 @@ export async function setBrandingAction(
  */
 function isOwnLogoPath(accountId: string, path: string): boolean {
   const escaped = accountId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${escaped}/logo-[0-9a-f]{16}\\.(?:png|jpg|webp)$`).test(path);
+  return new RegExp(`^${escaped}/logo-[0-9a-f]{16}(?:-[1-9]\\d{0,4}x[1-9]\\d{0,4})?\\.(?:png|jpg|webp)$`)
+    .test(path);
 }
 
 /**

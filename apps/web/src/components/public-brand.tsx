@@ -1,3 +1,4 @@
+import { logoBox } from "@/lib/branding/logo-box";
 import { PUBLIC_BRAND_CSS } from "./public-brand-css";
 
 /**
@@ -23,6 +24,11 @@ import { PUBLIC_BRAND_CSS } from "./public-brand-css";
  * `precedence`, so React lifts it into `<head>`, emits it once however many
  * headers a page draws, and leaves nothing in the row's own DOM. See
  * `public-brand-css.ts` for why it is not a linked stylesheet.
+ *
+ * The logo's box is on the <img> itself, as `width` and `height`, whenever the
+ * logo's address says how big the picture is (`lib/branding/logo-box.ts`): a
+ * logo that arrives late then lands in space that was already there, and
+ * nothing below or beside it moves.
  */
 export function PublicBrand({
   name,
@@ -32,6 +38,7 @@ export function PublicBrand({
   logoUrl: string | null;
 }) {
   if (!name && !logoUrl) return null;
+  const box = logoUrl ? logoBox(logoUrl) : null;
 
   return (
     <>
@@ -43,7 +50,10 @@ export function PublicBrand({
           // — inventing alt copy for a logo we know nothing about would be worse
           // than leaving it silent.
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={logoUrl} alt="" className="bis-brand-logo" />
+          <img
+            src={logoUrl} alt="" className="bis-brand-logo"
+            width={box?.width} height={box?.height}
+          />
         ) : null}
         {name ? <span className="bis-brand-name">{name}</span> : null}
       </div>
