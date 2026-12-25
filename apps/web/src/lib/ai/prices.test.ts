@@ -11,6 +11,12 @@ describe("the price table (spec 3.5)", () => {
     expect(costMicroUsd("gpt-6-luna", 4000, 200)).toBe(500);
     expect(isPricedModel("gpt-6-luna")).toBe(true);
   });
+  it("gpt-6.1-terra at $1.00 and $5.00 per million tokens (OpenAI's pricing page, Standard, short context, 2026-12-25; mutation: 0.10 -> 100_000 -> FAILS)", () => {
+    expect(PRICES["gpt-6.1-terra"]).toEqual({ inputMicroUsdPerMTok: 1_000_000, outputMicroUsdPerMTok: 5_000_000 });
+    // A web chat turn of 4,000 in and 200 out: ceil((4000 * 1000000 + 200 * 5000000) / 1e6) = 5000, ten times luna's 500.
+    expect(costMicroUsd("gpt-6.1-terra", 4000, 200)).toBe(5000);
+    expect(isPricedModel("gpt-6.1-terra")).toBe(true);
+  });
   it("a post-call completion of 4,000 in and 200 out costs 720 micro-dollars (spec 3.4's $0.0007)", () => {
     expect(costMicroUsd("gpt-4o-mini", 4000, 200)).toBe(720);
   });

@@ -19,6 +19,8 @@ import { REALTIME_MODEL, type VoicePromptInput } from "../src/lib/voice/session-
 import { openingGreeting } from "../src/lib/voice/greeting";
 import { budgetNotice } from "../src/lib/concierge/prompt";
 import { CONCIERGE_MAX_TURNS } from "../src/lib/concierge/guards";
+import { guardReply } from "../src/lib/concierge/reply-guard";
+import { plainText } from "../src/lib/concierge/plain-text";
 import { AI_TASKS } from "../src/lib/ai/tasks";
 import { modelBodyFields } from "../src/lib/ai/providers/openai";
 import { corpusPin } from "../src/lib/voice/modules/pin";
@@ -227,7 +229,7 @@ async function complete(model: string, messages: ChatMsg[], tools: unknown[], fi
  *  route builds them), or the phone fallback (PHONE_FALLBACK's model, the phone prompt and tools, the greeting as a system
  *  instruction). */
 async function runChat(model: string, system: (turn: number) => string, tools: unknown[], lines: string[], stub: Stub,
-  opts: { greeting?: string; fields?: Record<string, unknown> }): Promise<TranscriptTurn[]> {
+  opts: { greeting?: string; fields?: Record<string, unknown>; guard?: boolean }): Promise<TranscriptTurn[]> {
   const turns: TranscriptTurn[] = []; const history: ChatMsg[] = [];
   if (opts.greeting) {
     const g = await complete(model, [{ role: "system", content: system(0) }, { role: "system", content: opts.greeting }], tools, opts.fields);
@@ -248,7 +250,15 @@ async function runChat(model: string, system: (turn: number) => string, tools: u
         }
         continue;
       }
-      if (msg.content) { turns.push({ role: "sofia", text: msg.content }); history.push({ role: "assistant", content: msg.content }); }
+      if (msg.content) {
+        // The web chat's reply, as the turn route makes it: plainText, then the reply guard
+        // (lib/concierge/reply-guard.ts). Sofía's line is what the visitor reads and what the next turn replays;
+        // anything dropped is a tool line with its reason.
+        const plain = opts.guard ? plainText(msg.content) : msg.content;
+        const g = opts.guard ? guardReply(plain, line) : { text: plain, dropped: [] };
+        turns.push({ role: "sofia", text: g.text }); history.push({ role: "assistant", content: g.text });
+        if (g.dropped.length > 0) turns.push({ role: "tool", text: `reply guard dropped (${g.dropped.join(", ")}): ${plain.slice(g.text.length).trim()}` });
+      }
       break;
     }
   }
@@ -267,7 +277,7 @@ async function runItem(item: CorpusItem): Promise<TranscriptTurn[]> {
   if (item.medium === "web") {
     // The chat route's system prompt per turn: the prompt plus budgetNotice(MAX - claimed + 1), claimed = turn.
     return runChat(WEB_CHAT.model, (turn) => buildSystemPrompt(input, new Date()) + budgetNotice(CONCIERGE_MAX_TURNS - Math.max(turn, 1) + 1),
-      tools.map((t) => t.schema), item.caller, stub, { fields: modelBodyFields(WEB_CHAT.params) });
+      tools.map((t) => t.schema), item.caller, stub, { fields: modelBodyFields(WEB_CHAT.params), guard: true });
   }
   const greeting = openingGreeting({ languages: f.languages, greeting_en: f.greetingEn, greeting_es: f.greetingEs },
     f.businessName, { disclose: item.disclosure, personaName: f.personaName }).instruction;
