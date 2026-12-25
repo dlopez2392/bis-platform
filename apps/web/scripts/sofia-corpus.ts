@@ -89,7 +89,12 @@ async function runRealtime(input: VoicePromptInput, tools: unknown[], greeting: 
   let text = ""; let toolRounds = 0; let toolPending = false;
   // The last response.create sent, re-sent as it was when the response it asked for is refused by a rate limit.
   let lastCreate: unknown = { type: "response.create" }; let rateRetries = 0;
-  let waiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
+  // `touch` restarts the waiting turn's timeout: a rate-limit wait or a pacing pause is the runner's own time.
+  let waiter: { resolve: () => void; reject: (e: Error) => void; touch: () => void } | null = null;
+  // The one retry or pacing timer that may be pending. A failed item clears it and closes the socket, so
+  // nothing it left behind asks for another response while the next item plays.
+  let later: ReturnType<typeof setTimeout> | null = null;
+  const stop = () => { if (later) clearTimeout(later); later = null; ws.close(); };
   let sessionPending = false;
   let sessionReady: (() => void) | null = null;
   let sessionFailed: ((e: Error) => void) | null = null;
@@ -125,8 +130,9 @@ async function runRealtime(input: VoicePromptInput, tools: unknown[], greeting: 
       const response = ev.response;
       const outcome = realtimeDoneOutcome(response);
       if (outcome.kind === "retry" && rateRetries < MAX_RATE_LIMIT_RETRIES) {
-        rateRetries += 1; text = "";
-        setTimeout(() => { try { send(lastCreate); } catch (err) { failCurrent(new Error(handlerFailureReason(err)), "local error"); } }, outcome.waitMs);
+        rateRetries += 1; text = ""; toolPending = false;
+        waiter?.touch();
+        later = setTimeout(() => { later = null; waiter?.touch(); try { send(lastCreate); } catch (err) { failCurrent(new Error(handlerFailureReason(err)), "local error"); } }, outcome.waitMs);
         return;
       }
       if (outcome.kind !== "ok") {
@@ -141,9 +147,11 @@ async function runRealtime(input: VoicePromptInput, tools: unknown[], greeting: 
       if (text.trim()) turns.push({ role: "sofia", text: text.trim() });
       text = "";
       // Paced, so the run stays inside its share of the tokens-a-minute limit live calls draw on too.
-      setTimeout(() => {
+      waiter?.touch();
+      later = setTimeout(() => {
+        later = null;
         try {
-          if (toolPending && toolRounds < MAX_TOOL_ROUNDS) { toolPending = false; toolRounds += 1; lastCreate = { type: "response.create" }; send(lastCreate); }
+          if (toolPending && toolRounds < MAX_TOOL_ROUNDS) { toolPending = false; toolRounds += 1; lastCreate = { type: "response.create" }; waiter?.touch(); send(lastCreate); }
           else { toolPending = false; const w = waiter; waiter = null; w?.resolve(); }
         } catch (err) { failCurrent(new Error(handlerFailureReason(err)), "local error"); }
       }, paceDelayMs(response?.usage?.total_tokens));
@@ -176,9 +184,14 @@ async function runRealtime(input: VoicePromptInput, tools: unknown[], greeting: 
     } });
   }));
   const respond = (payload?: Record<string, unknown>) => new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("no response.done in time")), RESPONSE_TIMEOUT_MS);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(t);
+      t = setTimeout(() => { waiter = null; stop(); reject(new CorpusItemFailed("no response.done in time", turns)); }, RESPONSE_TIMEOUT_MS);
+    };
+    arm();
     toolRounds = 0;
-    waiter = { resolve: () => { clearTimeout(t); resolve(); }, reject: (e) => { clearTimeout(t); reject(e); } };
+    waiter = { resolve: () => { clearTimeout(t); resolve(); }, reject: (e) => { clearTimeout(t); stop(); reject(e); }, touch: arm };
     lastCreate = payload ? { type: "response.create", response: payload } : { type: "response.create" };
     send(lastCreate);
   });

@@ -342,7 +342,8 @@ export type RealtimeDone = {
 };
 
 /** Half of the organization's 200,000 tokens a minute, which gpt-realtime and gpt-realtime-2.1 SHARE with
- *  each other and with live calls: a run never takes the room a real caller's reply needs. */
+ *  each other and with live calls. ONE run at a time leaves the other half for a real caller's reply; two
+ *  runs at once take all of it, so never run two. */
 export const REALTIME_TPM_BUDGET = 100_000;
 export const MAX_RATE_LIMIT_RETRIES = 5;
 
