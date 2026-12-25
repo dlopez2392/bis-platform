@@ -541,7 +541,7 @@ describe("POST /api/concierge/[publicId]/turn — answering", () => {
     fetchMock
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "Let me check the calendar.",
         tool_calls: [{ id: "t9", type: "function", function: { name: "book_appointment", arguments: JSON.stringify({ day: "mon" }) } }] } }] }) })
-      // The follow-up fails on luna AND on its gpt-4o-mini fallback (lib/ai/tasks.ts).
+      // The follow-up fails on terra AND on its gpt-6-luna fallback (lib/ai/tasks.ts).
       .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) })
       .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) });
     const body = await (await laterTurn()).json() as { reply: string };
@@ -561,8 +561,8 @@ describe("POST /api/concierge/[publicId]/turn — answering", () => {
   // and every reply is replayed into every later turn's transcript —
   // `proposals/generate.ts` already answered this exact question for its own
   // OpenAI call (see its test titled "bounds the model's own completion so a
-  // runaway proposals array cannot be returned"). On gpt-6-luna the cap goes
-  // under max_completion_tokens; luna refuses max_tokens (lib/ai/prices.ts).
+  // runaway proposals array cannot be returned"). On gpt-6.1-terra the cap goes
+  // under max_completion_tokens; terra and its luna fallback refuse max_tokens (lib/ai/prices.ts).
   it("bounds the model's own completion so a runaway reply cannot be returned (mutation: drop the cap from the request body, or send it as max_tokens -> FAILS)", async () => {
     await firstTurn();
     const body = sentToModel();
@@ -788,7 +788,7 @@ describe("POST /api/concierge/[publicId]/turn — what a refusal costs", () => {
     // A distinct id, so the retry can only find it by reading the 503.
     dbFns.createConciergeConversation.mockResolvedValue({ id: "c-opened" });
     dbFns.getConciergeConversation.mockResolvedValue({ ...CONVERSATION, id: "c-opened" });
-    // Every model attempt fails, however many the route makes (today luna, then its gpt-4o-mini fallback: a
+    // Every model attempt fails, however many the route makes (today terra, then its gpt-6-luna fallback: a
     // transport error is transient). The default reply comes back before the retry.
     fetchMock.mockRejectedValue(new Error("timeout"));
     const res = await firstTurn();
@@ -1502,7 +1502,7 @@ describe("POST /api/concierge/[publicId]/turn — the capture's result reaches t
     dbFns.getForm.mockResolvedValue({ ...LEAD_FORM, status: "draft" as const });
     fetchMock
       .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "Ana", phone: "9565550100", need: "a table" }, PRE_RESULT))
-      // The follow-up fails on luna AND on its gpt-4o-mini fallback (lib/ai/tasks.ts).
+      // The follow-up fails on terra AND on its gpt-6-luna fallback (lib/ai/tasks.ts).
       .mockRejectedValueOnce(new Error("timeout"))
       .mockRejectedValueOnce(new Error("timeout"));
     const res = await laterTurn();
@@ -1515,7 +1515,7 @@ describe("POST /api/concierge/[publicId]/turn — the capture's result reaches t
   it("when the follow-up call fails after a FILED capture, the visitor reads the fixed 'captured' line", async () => {
     fetchMock
       .mockResolvedValueOnce(modelCallsCaptureLead({ fullName: "Ana", email: "hello@x.co", need: "a table" }, PRE_RESULT))
-      // The follow-up fails on luna AND on its gpt-4o-mini fallback (lib/ai/tasks.ts).
+      // The follow-up fails on terra AND on its gpt-6-luna fallback (lib/ai/tasks.ts).
       .mockRejectedValueOnce(new Error("timeout"))
       .mockRejectedValueOnce(new Error("timeout"));
     const res = await laterTurn();
@@ -1591,7 +1591,7 @@ describe("POST /api/concierge/[publicId]/turn — usage: one website chat, bille
   // conversation id, so a `!priorId`-only gate never billed that chat at all.
   // "First answered turn" is what bills, whichever request it happens on.
   it("a failed first reply, then a retry that is answered, bills the chat exactly once", async () => {
-    // Every model attempt fails, however many the route makes (today luna, then its gpt-4o-mini fallback: a
+    // Every model attempt fails, however many the route makes (today terra, then its gpt-6-luna fallback: a
     // transport error is transient). The default reply comes back before the retry.
     fetchMock.mockRejectedValue(new Error("timeout"));
     const failed = await firstTurn();
@@ -1695,7 +1695,7 @@ describe("POST /api/concierge/[publicId]/turn — a lead's chat files on the cus
     expect((await laterTurn()).status).toBe(404);
     dbFns.claimConciergeTurn.mockResolvedValueOnce(null);
     expect(((await (await laterTurn()).json()) as { ended: boolean }).ended).toBe(true);
-    // Luna and its gpt-4o-mini fallback both answer 503.
+    // Terra and its gpt-6-luna fallback both answer 503.
     fetchMock.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) }).mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) });
     expect((await laterTurn()).status).toBe(503);
     await flushAfter();
@@ -1811,22 +1811,22 @@ describe("POST /api/concierge/[publicId]/turn — trade rules (S-47b)", () => {
     expect(sentToModel().messages[0]!.content).not.toContain("TRADE RULES —");
   });
 
-  it("the model is the web_chat task's row, gpt-6-luna since model switch PR 2b (SD6): the cap under max_completion_tokens, effort none, no max_tokens", async () => {
+  it("the model is the web_chat task's row, gpt-6.1-terra since model switch PR 2b (trial 2026-12-25): the cap under max_completion_tokens, effort none, no max_tokens", async () => {
     await firstTurn();
     const body = sentToModel();
-    expect([body.model, body.max_completion_tokens, body.reasoning_effort, "max_tokens" in body]).toEqual(["gpt-6-luna", CONCIERGE_MAX_REPLY_TOKENS, "none", false]);
+    expect([body.model, body.max_completion_tokens, body.reasoning_effort, "max_tokens" in body]).toEqual(["gpt-6.1-terra", CONCIERGE_MAX_REPLY_TOKENS, "none", false]);
   });
 
-  it("a luna 503 is answered once by the gpt-4o-mini fallback, offered the same tool under its own cap field, and the visitor reads its words (mutation: drop the web_chat fallback -> FAILS)", async () => {
+  it("a terra 503 is answered once by the gpt-6-luna fallback, offered the same tool under its own cap field and effort, and the visitor reads its words (mutation: drop the web_chat fallback -> FAILS)", async () => {
     fetchMock.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) }).mockResolvedValueOnce(modelReplies("From the fallback."));
     const res = await firstTurn();
     expect(res.status).toBe(200);
     expect((await res.json() as { reply: string }).reply).toBe("From the fallback.");
-    const [luna, mini] = [sentToModel(0), sentToModel(1)];
-    expect([luna.model, mini.model, mini.max_tokens, "max_completion_tokens" in mini, "reasoning_effort" in mini])
-      .toEqual(["gpt-6-luna", "gpt-4o-mini", CONCIERGE_MAX_REPLY_TOKENS, false, false]);
-    expect(mini.tools.map((t) => t.function.name)).toEqual(["capture_lead"]);
+    const [terra, luna] = [sentToModel(0), sentToModel(1)];
+    expect([terra.model, luna.model, luna.max_completion_tokens, "max_tokens" in luna, luna.reasoning_effort])
+      .toEqual(["gpt-6.1-terra", "gpt-6-luna", CONCIERGE_MAX_REPLY_TOKENS, false, "none"]);
     expect(luna.tools.map((t) => t.function.name)).toEqual(["capture_lead"]);
+    expect(terra.tools.map((t) => t.function.name)).toEqual(["capture_lead"]);
   });
 });
 

@@ -48,8 +48,8 @@ export const CONCIERGE_MAX_MESSAGE_CHARS = 2_000;
  * the same transcript plus one tool exchange, is capped by this same
  * cap, and is skipped when the invocation is near `maxDuration`.
  *
- * The web_chat task's row (lib/ai/tasks.ts) sends this cap, under the field its model takes (gpt-6-luna:
- * max_completion_tokens; its gpt-4o-mini fallback: max_tokens). The model itself
+ * The web_chat task's row (lib/ai/tasks.ts) sends this cap, under the field its model takes (gpt-6.1-terra
+ * and its gpt-6-luna fallback: max_completion_tokens). The model itself
  * (SD6) is that row's too: the turn route and the corpus runner both read it, so the corpus always plays the
  * model the chat really uses.
  */
