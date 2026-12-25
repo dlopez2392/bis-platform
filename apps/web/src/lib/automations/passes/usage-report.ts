@@ -45,8 +45,10 @@ export { usageIdempotencyKey };
  *   5. The nightly billing step (M7a PR-4 plan G14, lib/billing/nightly.ts),
  *      on the Stripe-usable path only, AFTER the bookkeeping, on THIS pass's
  *      clock and budget (no new budget: cron-coupling.test.ts's sum is
- *      unchanged). It returns at once with BILLING_ENFORCE off; a throw is
- *      logged and never costs the report its counters.
+ *      unchanged). With BILLING_ENFORCE off it still compares usage and judges
+ *      a closed period's final invoice (S8, owner decision 2026-12-05) but
+ *      re-mirrors, sends, stamps and heals nothing; a throw is logged and
+ *      never costs the report its counters.
  *
  * THE HOLD (plan G15, I8). With BILLING_ENFORCE on, step 3's read leaves
  * out a row RECORDED USAGE_HOLD_AFTER_MS (20 h) ago or more: past Stripe's

@@ -274,7 +274,8 @@ export function billingCardView(input: {
     ? t(m, "billing.card.lifted", locale, { date: formatDay(new Date(billing.pauseLiftedAt), zone, locale) }) : null;
   const reconciliation = reconciliations
     .filter((r) => ALERTING_VERDICTS.includes(r.verdict))
-    .map((r) => t(m, "billing.card.reconcile.line", locale, {
+    // An invoice_short row's stripeTotal is what the invoice bills, so it has its own words (S8).
+    .map((r) => t(m, r.verdict === "invoice_short" ? "billing.card.reconcile.invoiceShort" : "billing.card.reconcile.line", locale, {
       meter: t(m, `billing.card.reconcile.meter.${r.meter}` as MessageKey, locale),
       stripe: count(r.stripeTotal, locale), bis: count(r.bisSettled + r.bisInFlight + r.bisHeld, locale),
       when: formatMoment(new Date(r.checkedAt), zone, locale),

@@ -74,6 +74,23 @@ export type ReadTransport = { bounded?: boolean };
  *  whole minutes (M7a PR-4 plan G14). */
 export type MeterTotalInput = { meterId: string; customerId: string; startSeconds: number; endSeconds: number };
 
+/** A closed period's cycle invoice, read for the nightly check (S8). */
+export type ClosedInvoiceInput = { subscriptionId: string; periodEndSec: number };
+/** One invoice line: the quantity it bills and the METER of its price (null for
+ *  the base price or a line with no price). A graduated price is one line per
+ *  tier, so a meter's billed quantity is the sum of its lines. */
+export type InvoiceLine = {
+  priceId: string | null; meterId: string | null; quantity: number | null;
+  /** The usage period the line bills, whole seconds (line.period). */
+  periodStartSec?: number | null; periodEndSec?: number | null;
+};
+/** `status` is Stripe's (draft, open, paid, uncollectible, void). A draft is
+ *  NOT the bill: its metered quantities are fixed at creation and recomputed
+ *  at finalization (plan P2). */
+export type ClosedInvoice = {
+  id: string; status: string; createdSec: number; finalizedAtSec: number | null; lines: InvoiceLine[];
+};
+
 export interface BillingGateway {
   listActiveMeters(opts?: ReadTransport): Promise<StripeMeter[]>;
   createMeter(input: { eventName: string; displayName: string }, idempotencyKey: string): Promise<StripeMeter>;
@@ -83,6 +100,9 @@ export interface BillingGateway {
   reportMeterEvent(input: MeterEventInput, idempotencyKey: string): Promise<void>;
   /** Always bounded: only the nightly step asks it. */
   meterTotal(input: MeterTotalInput): Promise<number>;
+  /** The subscription's cycle invoice for the period that ended at `periodEndSec`,
+   *  or null when Stripe has none yet. Always bounded: only the nightly step asks it. */
+  closedPeriodInvoice(input: ClosedInvoiceInput): Promise<ClosedInvoice | null>;
   createCustomer(input: { accountId: string; name: string | null; email: string }, idempotencyKey: string): Promise<{ id: string }>;
   updateCustomerEmail(customerId: string, email: string, idempotencyKey: string): Promise<void>;
   createCheckoutSession(input: CheckoutInput, idempotencyKey: string): Promise<CheckoutSession>;
@@ -171,6 +191,10 @@ const MAX_TIMESTAMP_SECONDS = 100_000_000_000;
  */
 export const METER_EVENT_TIMEOUT_MS = 10_000;
 
+/** closedPeriodInvoice's created-window around the period end: an hour before
+ *  (the nightly window is ceiled to the minute) to a day after. */
+const CLOSED_INVOICE_LEAD_S = 3600;
+const CLOSED_INVOICE_LAG_S = 24 * 3600;
 /** The nightly step's per-request transport (M7a PR-4 plan I2): one
  *  attempt, the meter event's socket timeout, so each call's worst case is
  *  METER_EVENT_WORST_CASE_MS (caps.ts) like a meter event's. The webhook
@@ -485,6 +509,42 @@ export function stripeGateway(stripe: Stripe): BillingGateway {
         customer: customerId, start_time: startSeconds, end_time: endSeconds,
       }, BOUNDED);
       return page.data.reduce((sum, s) => sum + s.aggregated_value, 0);
+    },
+    async closedPeriodInvoice({ subscriptionId, periodEndSec }) {
+      // The cycle invoice is created at the period end (runbook 9.13); a window
+      // around it keeps the read to this period's invoice and no other
+      // (the neighbours are a month away). Not `period_start`/`period_end` on the
+      // invoice: those are not documented to name the usage period (S8 plan).
+      const page = await stripe.invoices.list({
+        subscription: subscriptionId, created: { gte: periodEndSec - CLOSED_INVOICE_LEAD_S, lte: periodEndSec + CLOSED_INVOICE_LAG_S }, limit: 10,
+      }, BOUNDED);
+      if (page.has_more) throw new Error(`closedPeriodInvoice: more than 10 invoices for ${subscriptionId} around the period end; refusing to guess`);
+      const cycle = page.data.filter((i) => i.billing_reason === "subscription_cycle");
+      if (cycle.length === 0) return null;
+      if (cycle.length > 1) throw new Error(`closedPeriodInvoice: more than one cycle invoice for ${subscriptionId} around the period end; refusing to guess`);
+      const inv = cycle[0]!;
+      const head = {
+        id: inv.id, status: String(inv.status), createdSec: inv.created, finalizedAtSec: inv.status_transitions?.finalized_at ?? null,
+      };
+      // A draft's metered quantities are fixed at creation and recomputed at
+      // finalization (plan P2): they are not the bill, so they are not read.
+      if (inv.status === "draft") return { ...head, lines: [] };
+      // Not `inv.lines`: it holds the first 10. The price is expanded so each
+      // line names its METER (the price's recurring.meter), which is how a
+      // meter's lines are found without knowing which plan priced them.
+      const lines = await stripe.invoices.listLineItems(inv.id, { limit: 100, expand: ["data.pricing.price_details.price"] }, BOUNDED);
+      if (lines.has_more) throw new Error(`closedPeriodInvoice: invoice ${inv.id} has more than 100 lines; refusing to read part of the bill`);
+      return {
+        ...head,
+        lines: lines.data.map((l): InvoiceLine => {
+          const price = l.pricing?.price_details?.price;
+          const period = { periodStartSec: l.period?.start ?? null, periodEndSec: l.period?.end ?? null };
+          if (price === undefined) return { priceId: null, meterId: null, quantity: l.quantity, ...period };
+          // A bare id means the expand did not apply: say so rather than read a false short.
+          if (typeof price === "string") throw new Error(`closedPeriodInvoice: price ${price} on invoice ${inv.id} was not expanded`);
+          return { priceId: price.id, meterId: price.recurring?.meter ?? null, quantity: l.quantity, ...period };
+        }),
+      };
     },
     async createCustomer({ accountId, name, email }, idempotencyKey) {
       const c = await stripe.customers.create(

@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { reconcileNightStart } from "@bis/db";
-import { RECONCILE_SETTLE_MS, closedPeriodWindow, reconcileMeter, reconcileWindow } from "./reconcile";
+import {
+  EXPECTED_INVOICE_GRACE_HOURS, RECONCILE_SETTLE_MS, closedPeriodWindow, invoiceBilledQuantity, invoiceGrace, invoiceUsagePeriod, judgeInvoice,
+  reconcileMeter, reconcileWindow,
+} from "./reconcile";
 
 const iso = (d: Date | undefined) => d?.toISOString();
 
@@ -129,5 +132,90 @@ describe("reconcileMeter with SEVERAL held rows (review item 2: a partial set at
     expect(reconcileMeter(bands, 10)).toBe("held_missing");
     expect(reconcileMeter(bands, 24)).toBe("stripe_over");
     expect(reconcileMeter(bands, 9)).toBe("stripe_under");
+  });
+});
+
+// S8 (docs/superpowers/plans/2026-12-05-billing-late-usage.md, PR 2): the final invoice, not the meter, is the bill.
+describe("invoiceBilledQuantity (the sum of one meter's tier lines on the invoice)", () => {
+  // The probe's voice price: 10 free then 20 over, two tier lines of one price (plan P2/O4), beside the base price
+  // and another meter's lines.
+  const lines = [
+    { priceId: "price_base", meterId: null, quantity: 1 },
+    { priceId: "price_voice", meterId: "mtr_voice", quantity: 10 },
+    { priceId: "price_voice", meterId: "mtr_voice", quantity: 20 },
+    { priceId: "price_sms", meterId: "mtr_sms", quantity: 25 },
+  ];
+
+  it("ten free and twenty over on one meter reads 30; the base price and another meter's lines are ignored (mutation: count only the first tier line → 10, FAILS)", () => {
+    expect(invoiceBilledQuantity(lines, "mtr_voice")).toBe(30);
+    expect(invoiceBilledQuantity(lines, "mtr_sms")).toBe(25);
+  });
+
+  it("a meter with no line on the invoice reads 0, and a null quantity counts as 0 (mutation: NaN from a null → FAILS)", () => {
+    expect(invoiceBilledQuantity(lines, "mtr_chat")).toBe(0);
+    expect(invoiceBilledQuantity([{ priceId: "p", meterId: "mtr_chat", quantity: null }, { priceId: "p", meterId: "mtr_chat", quantity: 3 }], "mtr_chat")).toBe(3);
+  });
+});
+
+describe("judgeInvoice (the invoice against BIS's own count over the invoice's exact period)", () => {
+  const bis = (settled: number, inFlight = 0, held = 0) => ({ bisSettled: settled, bisCeiling: settled + inFlight + held });
+
+  it("an invoice that bills what BIS settled matches (mutation: flip the comparison so equal is short → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 40, ...bis(40) })).toBe("match");
+  });
+
+  it("an invoice below what BIS settled is invoice_short: the P1 case, BIS 40, invoice 30 (mutation: answer match when the invoice is lower → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 30, ...bis(40) })).toBe("invoice_short");
+  });
+
+  it("an invoice at BIS's own count is NEVER short, whatever the meter counts: a Stripe over-count (meter 40, BIS 30, invoice 30) is the meter's verdict, not a short bill (mutation: compare with a meter total, not BIS's → FAILS)", () => {
+    // The meter total is not an input at all: the judge cannot call this short.
+    expect(judgeInvoice({ invoiceQty: 30, ...bis(30) })).toBe("match");
+  });
+
+  it("an invoice above everything BIS recorded (settled, in flight and held) is ambiguous; inside that range it matches (mutation: drop the ceiling → FAILS; ceiling without held → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 45, ...bis(40) })).toBe("ambiguous");
+    expect(judgeInvoice({ invoiceQty: 41, ...bis(40, 1) })).toBe("match");
+    expect(judgeInvoice({ invoiceQty: 41, ...bis(40, 2) })).toBe("match");   // above settled, below the ceiling: in flight may be there
+    expect(judgeInvoice({ invoiceQty: 43, ...bis(40, 1, 2) })).toBe("match");
+    expect(judgeInvoice({ invoiceQty: 44, ...bis(40, 1, 2) })).toBe("ambiguous");
+  });
+
+  it("a fraction is never rounded into an answer: ambiguous (mutation: Math.round the quantity → FAILS)", () => {
+    expect(judgeInvoice({ invoiceQty: 39.6, ...bis(40) })).toBe("ambiguous");
+  });
+});
+
+describe("invoiceUsagePeriod (the exact seconds the metered lines bill)", () => {
+  const L = (meterId: string | null, s: number, e: number) => ({ priceId: "p", meterId, quantity: 1, periodStartSec: s, periodEndSec: e });
+
+  it("is the earliest start and latest end of the METERED lines; the base price's next-period line is ignored (mutation: include the base line → FAILS)", () => {
+    expect(invoiceUsagePeriod([L(null, 2000, 3000), L("mtr_a", 1000, 2000), L("mtr_b", 1000, 2000), L("mtr_a", 1500, 1999)]))
+      .toEqual({ startSec: 1000, endSec: 2000 });
+  });
+
+  it("no metered line (or none with a period) is null: nothing to judge (mutation: return 0..0 → FAILS)", () => {
+    expect(invoiceUsagePeriod([L(null, 1, 2)])).toBeNull();
+    expect(invoiceUsagePeriod([])).toBeNull();
+    expect(invoiceUsagePeriod([{ priceId: "p", meterId: "m", quantity: 1, periodStartSec: null, periodEndSec: null }])).toBeNull();
+  });
+});
+
+describe("invoiceGrace (the hours Stripe actually held the invoice: finalized_at minus created)", () => {
+  it("pins the expected grace at 48 hours, the owner's 2026-12-05 setting (mutation: change it → FAILS)", () => {
+    expect(EXPECTED_INVOICE_GRACE_HOURS).toBe(48);
+  });
+
+  it("48 hours is as expected; Stripe's own 1 hour default is under it (mutation: finalized_at minus the period end → FAILS the next case)", () => {
+    expect(invoiceGrace({ createdSec: 1_000_000, finalizedAtSec: 1_000_000 + 48 * 3600 })).toEqual({ hours: 48, underExpected: false });
+    expect(invoiceGrace({ createdSec: 1_000_000, finalizedAtSec: 1_000_000 + 3600 })).toEqual({ hours: 1, underExpected: true });
+  });
+
+  it("a few seconds short of 48 hours is not a reverted setting (mutation: no slack → FAILS)", () => {
+    expect(invoiceGrace({ createdSec: 1_000_000, finalizedAtSec: 1_000_000 + 48 * 3600 - 30 })?.underExpected).toBe(false);
+  });
+
+  it("no finalized_at reads as unknown, not as zero hours (mutation: null becomes 0 → FAILS)", () => {
+    expect(invoiceGrace({ createdSec: 1_000_000, finalizedAtSec: null })).toBeNull();
   });
 });
