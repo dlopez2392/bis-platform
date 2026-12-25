@@ -401,6 +401,13 @@ describe("POST /api/concierge/[publicId]/turn — answering", () => {
     }
   });
 
+  it("reads the visitor's own message for the reply's language: an English line after Spanish stays for a visitor who asked for English (mutation: guard against \"\" -> FAILS)", async () => {
+    const both = "Claro, con gusto te ayudo en inglés.\nOf course, we can continue in English. What is your name?";
+    fetchMock.mockResolvedValue(modelReplies(both));
+    const res = await firstTurn({ text: "Can we do this in English? It is easier for me.", locale: "es" });
+    expect((await res.json()).reply).toBe(both);
+  });
+
   it("replays the stored transcript, so turn two knows what turn one said", async () => {
     dbFns.getConciergeConversation.mockResolvedValue({
       ...CONVERSATION,

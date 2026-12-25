@@ -8,13 +8,16 @@
  * Deliberately narrow, so it cannot delete a legitimate reply:
  * - it reads only the reply's TRAILING lines, from the end, and never the first one, so it never empties a reply;
  * - a trailing line goes only for one of three reasons, and the first that holds is its reason code:
- *   `repeated_paragraph`  the line is, word for word, an earlier line of this reply;
- *   `other_language`      a full sentence (ends in . ? or !) clearly in English or Spanish, where everything
- *                          before it is clearly in the OTHER language and the visitor's latest message is not in
- *                          the line's language, and the line before it does not end in ":" (which introduces it);
- *   `working_notes`       two or more distinct signs it talks about the conversation, not to the visitor: a tool's
- *                          name or the word "tool", the user/visitor/caller in the third person, the reply itself.
- * Anything not clearly one language counts as neither, so a name, an address, a price or a list line stays.
+ *   `repeated_paragraph`  a full sentence (ends in . ? or !) of 4+ words or 20+ characters that is, word for
+ *                          word, an earlier line of this reply;
+ *   `other_language`      a full sentence clearly in English or Spanish, and not a name, where everything before
+ *                          it is clearly in the OTHER language and the visitor's latest message is not in the
+ *                          line's language;
+ *   `working_notes`       two or more distinct signs it talks about the conversation ("no tool", a tool's name,
+ *                          "the visitor said", "reply was", "already asks"), and no "you", "your", "our", "usted",
+ *                          "su" or "nuestro".
+ * A line under a line ending in ":" is a labelled value and never goes as a repeat or for its language. Anything
+ * not clearly one language counts as neither, so a name, an address, a price or a list line stays.
  * When nothing goes, the reply comes back as the same string, byte for byte.
  */
 export type ReplyGuardReason = "repeated_paragraph" | "other_language" | "working_notes";
@@ -39,19 +42,32 @@ function langOf(text: string, minHits: number): Lang | null {
 }
 
 const same = (s: string) => s.toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").trim();
+const isSentence = (line: string) => /[.?!]["”)]?$/.test(line.trim());
+/** Long enough that saying it twice is never meant: "Sí." or a price may repeat, "Is anyone hurt or in danger?" not. */
+const isLong = (line: string) => line.trim().split(/\s+/).length >= 4 || line.trim().length >= 20;
+// A name ("The Bride and the Groom Shop."): every word capitalised but the joiners. Never read as a language.
+const JOINERS = new Set(["the", "and", "of", "at", "de", "del", "la", "el", "y"]);
+const looksLikeName = (line: string) => (line.match(/[\p{L}']+/gu) ?? []).every((w) => JOINERS.has(w) || /^[\p{Lu}\d]/u.test(w));
 
+// Each sign is talk ABOUT the chat, never a trade sentence ("the tool shop", "caller ID", "response time").
 const NOTE_SIGNS = [
-  /\b(?:capture_lead|check_availability|book_appointment|take_message|log_transcript)\b|\btools?\b/i,
-  /\b(?:the|this) (?:user|visitor|caller)\b/i,
-  /\b(?:my|the|this) (?:reply|response)\b|\breply (?:was|is)\b/i,
+  /\bno tools?\b|\btool calls?\b/i,
+  /\b(?:capture_lead|check_availability|book_appointment|reschedule_appointment|cancel_appointment|find_my_booking|take_message|log_transcript)\b/i,
+  /\b(?:the )?(?:user|visitor|caller) (?:gave|said|asked|has|wants|provided)\b/i,
+  /\breply was\b/i,
+  /\balready ask(?:s|ed)\b/i,
 ];
+/** A line that speaks to someone is for the visitor; the leaked notes never do. */
+const SPEAKS_TO_SOMEONE = /\b(?:you|your|our|usted|su|nuestr[oa]s?)\b/i;
 
 function whyDrop(line: string, before: string[], visitorText: string): ReplyGuardReason | null {
-  if (before.some((b) => same(b) === same(line))) return "repeated_paragraph";
-  const lang = /[.?!]["”)]?$/.test(line.trim()) ? langOf(line, 3) : null;
+  // A line under a label ("Martes 14:") is that label's value, whatever it repeats or whatever language it is in.
+  const labelled = /:\s*$/.test(before.at(-1)!);
+  if (!labelled && isSentence(line) && isLong(line) && before.some((b) => same(b) === same(line))) return "repeated_paragraph";
+  const lang = isSentence(line) && !looksLikeName(line) ? langOf(line, 3) : null;
   const prior = langOf(before.join("\n"), 3);
-  if (lang && prior && lang !== prior && !/:\s*$/.test(before.at(-1)!) && langOf(visitorText, 1) !== lang) return "other_language";
-  if (NOTE_SIGNS.filter((re) => re.test(line)).length >= 2) return "working_notes";
+  if (lang && prior && lang !== prior && !labelled && langOf(visitorText, 1) !== lang) return "other_language";
+  if (!SPEAKS_TO_SOMEONE.test(line) && NOTE_SIGNS.filter((re) => re.test(line)).length >= 2) return "working_notes";
   return null;
 }
 

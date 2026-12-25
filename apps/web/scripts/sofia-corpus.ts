@@ -20,6 +20,7 @@ import { openingGreeting } from "../src/lib/voice/greeting";
 import { budgetNotice } from "../src/lib/concierge/prompt";
 import { CONCIERGE_MAX_TURNS } from "../src/lib/concierge/guards";
 import { guardReply } from "../src/lib/concierge/reply-guard";
+import { plainText } from "../src/lib/concierge/plain-text";
 import { AI_TASKS } from "../src/lib/ai/tasks";
 import { modelBodyFields } from "../src/lib/ai/providers/openai";
 import { corpusPin } from "../src/lib/voice/modules/pin";
@@ -210,11 +211,13 @@ async function runChat(model: string, system: (turn: number) => string, tools: u
         continue;
       }
       if (msg.content) {
-        // The web chat's reply guard, as the turn route applies it (lib/concierge/reply-guard.ts): Sofía's line is
-        // what the visitor reads and what the next turn replays; anything dropped is a tool line with its reason.
-        const g = opts.guard ? guardReply(msg.content, line) : { text: msg.content, dropped: [] };
+        // The web chat's reply, as the turn route makes it: plainText, then the reply guard
+        // (lib/concierge/reply-guard.ts). Sofía's line is what the visitor reads and what the next turn replays;
+        // anything dropped is a tool line with its reason.
+        const plain = opts.guard ? plainText(msg.content) : msg.content;
+        const g = opts.guard ? guardReply(plain, line) : { text: plain, dropped: [] };
         turns.push({ role: "sofia", text: g.text }); history.push({ role: "assistant", content: g.text });
-        if (g.dropped.length > 0) turns.push({ role: "tool", text: `reply guard dropped (${g.dropped.join(", ")}): ${msg.content.slice(g.text.length).trim()}` });
+        if (g.dropped.length > 0) turns.push({ role: "tool", text: `reply guard dropped (${g.dropped.join(", ")}): ${plain.slice(g.text.length).trim()}` });
       }
       break;
     }
