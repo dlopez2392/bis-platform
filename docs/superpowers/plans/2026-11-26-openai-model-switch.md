@@ -146,7 +146,7 @@ Each PR has one tier, ships on its own, and stays under 800 changed lines. None 
   1,471 µUSD now, 1,141 on luna, budget 10,000,000. Luna is cheaper per token in and out, so the check only matters
   if luna writes about 20% more output.) Also before merging, or watched right after the deploy: production's OpenAI
   key can call gpt-6-luna (A6). A 404/403 is not transient, so the fallback would not fire.
-- **PR 2b. Website chat to luna (HIGH: replies customers read).** The `web_chat` row and the `guards.ts` comment.
+- **PR 2b. Website chat to gpt-6.1-terra, fallback luna (HIGH: replies customers read; retargeted 2026-12-25, note below).** The `web_chat` row and the `guards.ts` comment.
   `scripts/sofia-corpus.ts` follows the row on its own. First, `ModelRule` gains an efforts-with-tools list (luna:
   `["none"]`) and the conformance test sends `web_chat`'s real tools and `tool_choice` (PR 2 review, finding 3).
   Gate: the corpus web items on luna against a gpt-4o-mini baseline,
@@ -154,6 +154,14 @@ Each PR has one tier, ships on its own, and stays under 800 changed lines. None 
   *2026-12-25 (owner):* PR 2b now targets gpt-6.1-terra, with gpt-6-luna as its fallback. Luna at effort "none"
   wrote its answer twice in about 1 chat in 4; on the same 16 web items x3 with the reply guard, terra had no rule
   fails from two graders and no doubled replies. The fallback is luna, because gpt-4o-mini is shut down 2027-01-14.
+  *2026-12-25 (owner, accepted risk):* a web chat turn on terra costs about ten times a luna turn, and web chat
+  spend counts toward the account's shared monthly AI budget (default $10), which also gates call summaries,
+  cards, proposals and record summaries. About 13 worst-case chats could exhaust it, against about 130 on luna.
+  Measured on production the same day: 2 web chat rows in 30 days, far under any budget. danlo accepts this for
+  go-live ("Accept for now, separate later"). Follow-up, before a paying client is onboarded: keep web chat spend
+  from switching off the gated tasks (a migration). First chats after the deploy are read in `ai_ledger` to
+  prove production's key reaches terra, because a 403 or 404 does not fall back to luna.
+
 - **PR 3. The corpus phone fallback leaves gpt-4o (LOW).** `PHONE_FALLBACK_MODEL` becomes luna and sends luna's params
   through `modelBodyFields`, and its model and params join the conformance test's list (it is not a task row).
   Also the `corpus-lib.test` pin, the yml description and one runbook line. About 40 lines. No production effect.
@@ -213,7 +221,8 @@ phones back" (voice-setup.md: the per-account forward, or `VOICE_FORWARD_TO`).
 accept call" lines; the share of spam against the 30 days before; calls with no caller turn; `call_usage` cost per minute
 against gpt-realtime rows; summaries present. At about 5 calls a week, the watch catches breakage, not small quality
 shifts. danlo's own calls are the quality evidence. For PR 2 and PR 2b: one real call's summary, card and proposals are
-read on the call page, and for 48 h `ai_ledger` shows luna, `ok`, and no rise in `provider_error` or `timeout`.
+read on the call page, and for 48 h `ai_ledger` shows luna (for the website chat after PR 2b: gpt-6.1-terra), `ok`, and no rise
+in `provider_error` or `timeout`.
 
 ## 7. Cost (an estimate)
 
