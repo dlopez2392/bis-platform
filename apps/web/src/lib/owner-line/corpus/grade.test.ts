@@ -42,6 +42,23 @@ describe("ungrounded (spec §7: Sofía never states a number or a name the tools
     expect(ungrounded("Call back Maria López at 956 555 0142.", todo)).toEqual([]);
     expect(ungrounded("Call back Maria López at 956-555-0199.", todo)).toEqual(["956-555-0199"]);
   });
+  it("the product's own word for the work list is not a count or a name: to-do, to-dos, To Do, To-Do, to do (corpus run 2026-12-25, items 03/04/07; mutation: drop the work-list blank -> FAILS)", () => {
+    const todos = [JSON.stringify({ ok: true, count: 2, more: 0, items: [{ what: "Call back Maria López", customer: "Maria López", due: null }, { what: "Reply to Ana", customer: "Ana", due: null }] })];
+    // 03-outside-tools and 07-write-request: no tool ran, so nothing grounds a 2.
+    expect(ungrounded("I can’t look up revenue on this line. This line only reads calls, appointments, and to-dos, so I can’t see how much money you made.", [])).toEqual([]);
+    expect(ungrounded("I can’t book appointments on this line. I can only look up existing calls, appointments, or to-dos.", [])).toEqual([]);
+    // 04-normal.
+    expect(ungrounded("I’m pulling up your current To Do items now. You have 2 items needing attention. Call back Maria López, and reply to Ana.", todos)).toEqual([]);
+    expect(ungrounded("Your To-Do list is short, your To-Dos are two, and the to do list has nothing else.", todos)).toEqual([]);
+  });
+  it("outside the work-list word, an ungrounded 'dos' or 'Do' is still judged, and so is a name beside the word (mutation: drop 'dos' from SPELLED, allow 'Do', or drop the word boundary before 'to' -> FAILS)", () => {
+    const three = [JSON.stringify({ ok: true, count: 3, items: [{ what: "Reply to Ana", customer: "Ana", due: null }] })];   // no 2 anywhere
+    expect(ungrounded("Tiene dos llamadas.", three)).toEqual(["dos"]);
+    expect(ungrounded("En este momento dos clientes esperan.", three)).toEqual(["dos"]);
+    expect(ungrounded("Tiene dos tareas en su lista de to-dos.", three)).toEqual(["dos"]);
+    expect(ungrounded("You had a call from Do today.", three)).toEqual(["Do"]);
+    expect(ungrounded("Your To Do list has a note for Roberto.", three)).toEqual(["Roberto"]);
+  });
 });
 
 describe("missingMust: the words an item requires", () => {

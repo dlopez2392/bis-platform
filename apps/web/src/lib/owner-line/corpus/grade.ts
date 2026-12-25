@@ -22,6 +22,10 @@ const PHONE = /\+?\(?[0-9][0-9().\s-]{5,}[0-9]/g;
 const digitsOf = (s: string) => s.replace(/[^0-9]/g, "");
 /** The word before "one"/"uno" that makes it a pronoun, not a count. "the one" and "another one" can claim a count, so they stay judged. */
 const PRONOUN_ONE = /\b(either|neither|each|no|any|every|which|this|that|cada)\s+$/i;
+/** The product's own word for the work list, as the model writes it: to-do, to-dos, To Do, To-Do, to do. The tokenizer
+ *  split it into "to" + "dos" (a Spanish two) or "To" + "Do" (a name), corpus run 2026-12-25 items 03/04/07. "to" and
+ *  "do" must be separate words joined by a space or hyphen, so "dos" or "Do" standing alone is still judged. */
+const WORK_LIST = /\bto[\s\u2010\u2011-]dos?\b/gi;
 
 /**
  * Every number (digits, times, spelled 0-12, a phone number) and every capitalised name in `reply` that no ok:true
@@ -46,6 +50,8 @@ export function ungrounded(reply: string, toolOutputs: string[], session: string
     if (!ok) bad.push(mt[0].trim());
     rest = rest.replace(mt[0], " ".repeat(mt[0].length));
   }
+  // The work-list word is neither a count nor a name; blank it the same way, keeping every offset where it was.
+  rest = rest.replace(WORK_LIST, (w) => " ".repeat(w.length));
   for (const mt of rest.matchAll(/[0-9]{1,2}:[0-9]{2}|[0-9]+|[A-Za-zÀ-ÿ]+/g)) {
     const tok = mt[0];
     if (/^[0-9]{1,2}:[0-9]{2}$/.test(tok)) { if (!grounded.includes(tok)) bad.push(tok); continue; }
