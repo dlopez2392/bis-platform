@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import {
   parseCorpusItem, parseFixture, promptInputFor, toolsFor, stubToolResult, renderTranscript,
-  resultsSheetSkeleton, moduleForSlug, redact, routeRealtimeError, strayErrorTurn, CorpusItemFailed,
+  resultsSheetSkeleton, moduleForSlug, redact, routeRealtimeError, strayErrorTurn, CorpusItemFailed, realtimeDoneOutcome, paceDelayMs, failedResponseTurn,
   selectCorpusFiles, handlerFailureReason, parseRepeat, runFileName, newStubSession, STUB_BOOKING,
   CORPUS_SLUGS, DEFAULT_PHONE_ENGINE, PHONE_FALLBACK, tradeModuleOf,
   type CorpusFixture, type CorpusItem,
@@ -359,6 +359,42 @@ describe("newStubSession / stubToolResult with a session: the stub follows the l
       if (file === "rio-roofing-known-caller.json") expect(fixture.contactsOnNumber).toEqual([{ firstName: "Rosa", lastName: "Treviño" }]);
       else expect(fixture.contactsOnNumber, file).toBeUndefined();
     }
+  });
+});
+
+describe("a Realtime response that did not complete is never read as a silent reply", () => {
+  const refused = (message: string) => ({ status: "failed", status_details: { error: { type: "tokens", code: "rate_limit_exceeded", message } } });
+  it("a completed response is a reply", () => {
+    expect(realtimeDoneOutcome({ status: "completed", usage: { total_tokens: 2800 } })).toEqual({ kind: "ok" });
+  });
+  it.each([
+    ["Limit 200000, Used 199614, Requested 2839. Please try again in 736ms. Visit", 2000],
+    ["Please try again in 3.5s. Visit", 3500],
+    ["Please try again in 42s.", 5000],
+    ["no wait named", 2000],
+  ])("a rate-limit refusal is retried after a bounded wait: %s -> %i ms", (message, waitMs) => {
+    expect(realtimeDoneOutcome(refused(message))).toEqual({ kind: "retry", waitMs });
+  });
+  it.each([
+    [{ status: "failed", status_details: { error: { type: "server_error", code: "server_error" } } }, "server_error"],
+    [{ status: "failed", status_details: { error: { type: "invalid_request_error" } } }, "invalid_request_error"],
+    [{ status: "incomplete", status_details: null }, "incomplete"],
+    [{ status: "cancelled" }, "cancelled"],
+    [{}, "no status"],
+    [undefined, "no status"],
+  ])("any other ending fails the item with its code: %j -> %s", (response, code) => {
+    expect(realtimeDoneOutcome(response)).toEqual({ kind: "failed", code });
+  });
+  it("the failure is a transcript line, so a grader never sees an unexplained silence", () => {
+    expect(failedResponseTurn("rate_limit_exceeded"))
+      .toEqual({ role: "tool", text: "realtime response did not complete: rate_limit_exceeded. This item FAILED." });
+  });
+  it("the pause after a response keeps a run at its tokens-a-minute budget", () => {
+    expect(paceDelayMs(2800, 100_000)).toBe(1680);
+    expect(paceDelayMs(100_000, 100_000)).toBe(60_000);
+    expect(paceDelayMs(2800)).toBe(1680);
+    expect(paceDelayMs(undefined)).toBe(0);
+    expect(paceDelayMs(0)).toBe(0);
   });
 });
 
