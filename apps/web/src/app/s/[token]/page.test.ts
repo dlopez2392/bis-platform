@@ -31,7 +31,7 @@ async function render(p: SharePage) {
   data.loadPageSafe.mockResolvedValue(p);
   const html = renderToStaticMarkup(await SharedFilePage({ params: Promise.resolve({ token: TOKEN }) }));
   // The markup outside the <style>s: a class named in a stylesheet is not an element, and style text is not copy.
-  const markup = html.replace(/<style>[\s\S]*?<\/style>/g, "");
+  const markup = html.replace(/<style[^>]*>[\s\S]*?<\/style>/g, "");
   return { html: markup, text: renderedText(markup).replace(/\s+/g, " ") };
 }
 /** The page's sentences, in order: the heading, the details or the ask, and the call line (an empty note region is not a sentence). */

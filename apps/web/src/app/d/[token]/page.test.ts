@@ -28,7 +28,7 @@ async function render(p: CustomerPage) {
   data.loadPageSafe.mockResolvedValue(p);
   const html = renderToStaticMarkup(await CustomerDocsPage({ params: Promise.resolve({ token: "tok" }) }));
   // What a reader reads: the page's <style> text is not copy.
-  return { html, text: renderedText(html.replace(/<style>[\s\S]*?<\/style>/g, "")).replace(/\s+/g, " ") };
+  return { html, text: renderedText(html.replace(/<style[^>]*>[\s\S]*?<\/style>/g, "")).replace(/\s+/g, " ") };
 }
 
 beforeEach(() => {

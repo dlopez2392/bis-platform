@@ -10,7 +10,6 @@ import { answerKey, checkinCopy, stackedLines, stackedTitle, thankYouKey } from 
 import { answerCheckinAction, reviewLinkAction } from "./actions";
 import { Message, ReviewButton, StackedMessage, ThankYou } from "./checkin-views";
 import { CHECKIN_CSS } from "./checkin-css";
-import "@/styles/public-brand.css";
 
 export const dynamic = "force-dynamic";
 

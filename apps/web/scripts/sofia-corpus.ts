@@ -28,6 +28,7 @@ import {
   parseCorpusItem, parseFixture, promptInputFor, toolsFor, realtimeToolAsChat, stubToolResult, newStubSession,
   renderTranscript, resultsSheetSkeleton, moduleForSlug, redact, routeRealtimeError, strayErrorTurn, CorpusItemFailed,
   selectCorpusFiles, handlerFailureReason, parseRepeat, runFileName,
+  realtimeDoneOutcome, paceDelayMs, failedResponseTurn, MAX_RATE_LIMIT_RETRIES, type RealtimeDone,
   DEFAULT_PHONE_ENGINE, PHONE_FALLBACK,
   type CorpusItem, type CorpusFixture, type PhoneEngine, type RunMeta, type TranscriptTurn,
 } from "../src/lib/voice/modules/corpus-lib";
@@ -88,7 +89,14 @@ async function runRealtime(input: VoicePromptInput, tools: unknown[], greeting: 
     { headers: { Authorization: `Bearer ${key}` } });
   const send = (o: unknown) => ws.send(JSON.stringify(o));
   let text = ""; let toolRounds = 0; let toolPending = false;
-  let waiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
+  // The last response.create sent, re-sent as it was when the response it asked for is refused by a rate limit.
+  let lastCreate: unknown = { type: "response.create" }; let rateRetries = 0;
+  // `touch` restarts the waiting turn's timeout: a rate-limit wait or a pacing pause is the runner's own time.
+  let waiter: { resolve: () => void; reject: (e: Error) => void; touch: () => void } | null = null;
+  // The one retry or pacing timer that may be pending. A failed item clears it and closes the socket, so
+  // nothing it left behind asks for another response while the next item plays.
+  let later: ReturnType<typeof setTimeout> | null = null;
+  const stop = () => { if (later) clearTimeout(later); later = null; ws.close(); };
   let sessionPending = false;
   let sessionReady: (() => void) | null = null;
   let sessionFailed: ((e: Error) => void) | null = null;
@@ -104,7 +112,7 @@ async function runRealtime(input: VoicePromptInput, tools: unknown[], greeting: 
     else { stray ??= e; turns.push(strayErrorTurn(code)); }
   };
   const onEvent = (raw: unknown) => {
-    const ev = JSON.parse(String(raw)) as { type: string; delta?: string; name?: string; call_id?: string; arguments?: string; error?: { code?: string; type?: string } };
+    const ev = JSON.parse(String(raw)) as { type: string; delta?: string; name?: string; call_id?: string; arguments?: string; error?: { code?: string; type?: string }; response?: RealtimeDone };
     if (ev.type === "session.updated") { sessionPending = false; sessionReady?.(); }
     // M3: the error's CODE only, never its message (a message can echo a key or a header).
     else if (ev.type === "error") {
@@ -119,10 +127,36 @@ async function runRealtime(input: VoicePromptInput, tools: unknown[], greeting: 
       send({ type: "conversation.item.create", item: { type: "function_call_output", call_id: ev.call_id, output: JSON.stringify(result) } });
       toolPending = true;
     } else if (ev.type === "response.done") {
+      // A refused or unfinished response carries no text: it is retried (rate limit) or fails the item, never
+      // read as a silent reply (corpus-lib.ts, realtimeDoneOutcome).
+      const response = ev.response;
+      const outcome = realtimeDoneOutcome(response);
+      if (outcome.kind === "retry" && rateRetries < MAX_RATE_LIMIT_RETRIES) {
+        rateRetries += 1; text = ""; toolPending = false;
+        waiter?.touch();
+        later = setTimeout(() => { later = null; waiter?.touch(); try { send(lastCreate); } catch (err) { failCurrent(new Error(handlerFailureReason(err)), "local error"); } }, outcome.waitMs);
+        return;
+      }
+      if (outcome.kind !== "ok") {
+        const code = outcome.kind === "retry" ? "rate_limit_exceeded" : outcome.code;
+        text = ""; toolPending = false;
+        turns.push(failedResponseTurn(code));
+        const w = waiter; waiter = null;
+        w?.reject(new CorpusItemFailed(`realtime response did not complete: ${code}`, turns));
+        return;
+      }
+      rateRetries = 0;
       if (text.trim()) turns.push({ role: "sofia", text: text.trim() });
       text = "";
-      if (toolPending && toolRounds < MAX_TOOL_ROUNDS) { toolPending = false; toolRounds += 1; send({ type: "response.create" }); }
-      else { toolPending = false; const w = waiter; waiter = null; w?.resolve(); }
+      // Paced, so the run stays inside its share of the tokens-a-minute limit live calls draw on too.
+      waiter?.touch();
+      later = setTimeout(() => {
+        later = null;
+        try {
+          if (toolPending && toolRounds < MAX_TOOL_ROUNDS) { toolPending = false; toolRounds += 1; lastCreate = { type: "response.create" }; waiter?.touch(); send(lastCreate); }
+          else { toolPending = false; const w = waiter; waiter = null; w?.resolve(); }
+        } catch (err) { failCurrent(new Error(handlerFailureReason(err)), "local error"); }
+      }, paceDelayMs(response?.usage?.total_tokens));
     }
   };
   // A throw while handling an event (a stub's RangeError on an impossible date, an unparseable frame) would
@@ -152,10 +186,16 @@ async function runRealtime(input: VoicePromptInput, tools: unknown[], greeting: 
     } });
   }));
   const respond = (payload?: Record<string, unknown>) => new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("no response.done in time")), RESPONSE_TIMEOUT_MS);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(t);
+      t = setTimeout(() => { waiter = null; stop(); reject(new CorpusItemFailed("no response.done in time", turns)); }, RESPONSE_TIMEOUT_MS);
+    };
+    arm();
     toolRounds = 0;
-    waiter = { resolve: () => { clearTimeout(t); resolve(); }, reject: (e) => { clearTimeout(t); reject(e); } };
-    send(payload ? { type: "response.create", response: payload } : { type: "response.create" });
+    waiter = { resolve: () => { clearTimeout(t); resolve(); }, reject: (e) => { clearTimeout(t); stop(); reject(e); }, touch: arm };
+    lastCreate = payload ? { type: "response.create", response: payload } : { type: "response.create" };
+    send(lastCreate);
   });
   await respond({ instructions: greeting });   // the live route's greeting send (incoming/route.ts, the greetTimer's response.create)
   for (const line of lines) {

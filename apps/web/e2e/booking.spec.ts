@@ -291,7 +291,7 @@ test("a stranger books, the operator sees it, the slot dies and revives", async 
     // The fixture is a THEMED tenant. A raw #b91c1c measures 2.93:1 on all
     // three dark ramps — under AA, on the sentence telling someone their email
     // address is wrong. /f tokenised this exact value for this exact reason
-    // (form.css:60); this page had not.
+    // (form-css.ts); this page had not.
     //
     // Submitting empty is the cheapest way to render it, and it is SAFE here:
     // actions.ts checks required fields BEFORE any spam guard ("Real errors,

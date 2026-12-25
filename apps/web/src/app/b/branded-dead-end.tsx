@@ -2,7 +2,6 @@ import type { CSSProperties, ReactNode } from "react";
 import { brandLogoUrl, type Branding } from "@bis/db";
 import { publicFormTheme } from "@/lib/branding/public-form-theme";
 import { PublicBrand } from "@/components/public-brand";
-import "@/styles/public-brand.css";
 
 /**
  * A booking link's dead end in the business's own brand (D-109): the logo,

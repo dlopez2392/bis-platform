@@ -18,7 +18,7 @@
        colour-only account would silently lose its brand on the send button
        and the visitor bubble if this read `--accent` instead. This is the
        one place this file deliberately does NOT match the dashboard's own
-       `var(--accent*)` convention — `form.css` made the same call, for the
+       `var(--accent*)` convention — `form-css.ts` made the same call, for the
        same reason (see its own comment on the point).
      - `--radius-ctl` (8px) and `--radius-card` (12px) are tokens.css's own
        FIXED literals — never tenant-overridden (DESIGN.md's tenant seam
@@ -27,14 +27,14 @@
        whether or not tokens.css's cascade is even in scope.
      - `--background` / `--foreground` / `--card` / `--font-sans` fall back
        to tokens.css's own light defaults (`--surface-0`, `--text-1`,
-       opaque white, `--font-ui`) rather than `form.css`'s older, plainer
+       opaque white, `--font-ui`) rather than `form-css.ts`'s older, plainer
        literals (`transparent`, `#18181b`, system-ui) — a deliberate
-       deviation from "read form.css and take its approach" on VALUES only,
+       deviation from "read form-css.ts and take its approach" on VALUES only,
        not on the var()-with-fallback APPROACH itself: this route is never
        embedded transparently (`transparent` is always false — see page.tsx)
        and should look like the rest of BIS by default, not like a bare
        unstyled form. `public-form-theme.test.ts` pins FORM_CSS_FALLBACKS
-       against `form.css`; nothing here is pinned against that constant,
+       against `form-css.ts`; nothing here is pinned against that constant,
        because this file intentionally does not reuse its values verbatim.
 
    `--surface-*` / `--text-*` / `--line*` (tokens.css's mode-keyed chrome
@@ -48,7 +48,7 @@
    mode key. Using the tenant-keyed names instead keeps every colour here
    moving in lockstep with the SAME mode `publicFormTheme` resolved. */
 
-/* The only element that paints a surface, matching form.css's own rule that
+/* The only element that paints a surface, matching form-css.ts's own rule that
    `.bis-concierge-panel` below paints none of its own — a themed page should
    be today's chat in the tenant's colours, not a card floating on a page. */
 .bis-concierge {
@@ -280,7 +280,7 @@
   outline-offset: 2px;
 }
 
-/* Off-screen, not display:none — copied from form.css's own `.bis-form-hp`:
+/* Off-screen, not display:none — copied from form-css.ts's own `.bis-form-hp`:
    some bots skip hidden inputs but fill anything else they find. */
 .bis-hp {
   position: absolute;

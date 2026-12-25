@@ -6,7 +6,7 @@ import { PublicLocaleProvider } from "@/components/public/locale-context";
 import { publicStrings, publicTabTitle } from "@/lib/forms/public-strings";
 import { publicFormTheme } from "@/lib/branding/public-form-theme";
 import { loadFormSafe, formLangDefault, loadFormBranding, UNBRANDED } from "./data";
-import "@/styles/public-brand.css";
+import { FORM_CSS } from "./form-css";
 
 const FAVICON: Pick<Metadata, "icons"> = { icons: { icon: "/favicon.ico" } };
 
@@ -56,7 +56,10 @@ export default async function PublicFormSegmentLayout({
   const theme = branding ? publicFormTheme(branding, false, null) : null;
 
   return (
-    <PublicHtml lang={lang}>
+    // `css`: the form's layout travels in the document, for the live page,
+    // `not-found.tsx` and `error.tsx` alike — none of them links a stylesheet
+    // of its own any more (`form-css.ts`).
+    <PublicHtml lang={lang} css={FORM_CSS}>
       <PublicLocaleProvider lang={lang}>
         {showNotFoundBrand && branding && theme ? (
           <div style={theme.style} {...(theme.themed ? { "data-tenant-theme": "" } : {})}>

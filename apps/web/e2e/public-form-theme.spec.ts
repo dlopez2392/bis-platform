@@ -95,7 +95,7 @@ test.describe("the public form wears the tenant theme", () => {
    * viewport with a single email field painted 1232px wide. Every gate was
    * green — nothing here was ever wrong, it was simply never bounded.
    *
-   * NOT a card, and this test must not become one. form.css is deliberate
+   * NOT a card, and this test must not become one. form-css.ts is deliberate
    * that a themed form is "today's form in the tenant's colours, not a card
    * floating on a page", because a non-transparent embed must not show a
    * two-tone rectangle inside its iframe. A measure paints no surface; it only
@@ -141,7 +141,7 @@ test.describe("the public form wears the tenant theme", () => {
     try {
       await page.goto(`/f/${fixture.formPublicId}`);
 
-      // No token set at all: form.css's own fallbacks are what paint, and the
+      // No token set at all: form-css.ts's own fallbacks are what paint, and the
       // page keeps showing the browser canvas through <main>.
       expect(await painted("main", "background-color")(page)).toBe(TRANSPARENT);
       expect(await painted(".bis-form", "color")(page)).toBe(rgb("#18181b"));
