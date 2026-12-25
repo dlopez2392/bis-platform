@@ -378,6 +378,29 @@ describe("POST /api/concierge/[publicId]/turn — answering", () => {
     expect((turns as { role: string; text: string }[]).at(-1)!.text).toBe("1. BIS Platform: our own CRM.");
   });
 
+  it("drops a trailing block that is not for the visitor before the visitor or the transcript sees it, and logs only its reason (lib/concierge/reply-guard.ts)", async () => {
+    // gpt-6-luna, paired corpus run 2026-12-25: a Spanish reply, then the model's English working notes.
+    const answer = "No puedo ver el calendario, pero el equipo te va a confirmar la fecha. ¿Qué día de junio tienen en mente?";
+    const notes = "We need need capture event info as soon have event and contact. No tool now. Reply was Spanish good. Fine.";
+    fetchMock.mockResolvedValue(modelReplies(`${answer}\n${notes}`));
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const res = await firstTurn({ text: "Es para una boda en junio.", locale: "es" });
+      expect((await res.json()).reply).toBe(answer);
+      const [, , turns] = dbFns.appendConciergeTurns.mock.calls[0]!;
+      expect((turns as { role: string; text: string }[]).at(-1)!.text).toBe(answer);
+      const lines = logSpy.mock.calls.map((c) => String(c[0]));
+      const hit = lines.filter((l) => l.includes("reply guard"));
+      expect(hit.map((l) => JSON.parse(l) as Record<string, unknown>)).toEqual([
+        { at: "concierge/turn", msg: "reply guard: dropped trailing lines", conversationId: "c1", reasons: ["other_language"], droppedChars: notes.length + 1 },
+      ]);
+      // No word of the chat in any log line: neither the visitor's nor the model's.
+      for (const l of lines) for (const words of ["boda", "calendario", "We need"]) expect(l).not.toContain(words);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
   it("replays the stored transcript, so turn two knows what turn one said", async () => {
     dbFns.getConciergeConversation.mockResolvedValue({
       ...CONVERSATION,

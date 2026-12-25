@@ -43,6 +43,7 @@ import { NextResponse, after } from "next/server";
 import type { serviceDb as serviceDbType, Branding, ConciergeConversationRow, BusinessStatusRow } from "@bis/db";
 import type { AiMessage } from "@/lib/ai/gateway";
 import { plainText } from "@/lib/concierge/plain-text";
+import { guardReply } from "@/lib/concierge/reply-guard";
 import { buildSystemPrompt } from "@/lib/voice/system-prompt";
 import { originFrom } from "@/lib/email/origin";
 import {
@@ -739,7 +740,18 @@ export async function POST(
       });
       // Plain text before it goes anywhere: the bubble shows markdown as
       // stray symbols, and the transcript is what the operator reads later.
-      reply = plainText(turn.text);
+      // Then the reply guard (lib/concierge/reply-guard.ts): trailing lines the
+      // model wrote after its answer (the answer again, a line in the other
+      // language, its own notes) never reach the visitor or the transcript.
+      // It never drops the first line, so it never empties a reply; were one
+      // empty anyway, `spoken` below falls back as for any empty completion.
+      // Logged by reason code and length only, never a word of the chat.
+      const plain = plainText(turn.text);
+      const guarded = guardReply(plain, text);
+      reply = guarded.text;
+      if (guarded.dropped.length > 0) {
+        log("reply guard: dropped trailing lines", { conversationId, reasons: guarded.dropped, droppedChars: plain.length - reply.length });
+      }
       if (turn.followup === "failed") log("capture follow-up failed", { conversationId, filed, error: String(turn.error) });
       else if (turn.followup === "skipped") log("capture follow-up skipped: no time left", { conversationId, filed, timeLeft: turn.timeLeft });
     } catch (e) {
