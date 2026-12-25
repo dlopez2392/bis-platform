@@ -9,13 +9,13 @@
  * - it reads only the reply's TRAILING lines, from the end, and never the first one, so it never empties a reply;
  * - a trailing line goes only for one of three reasons, and the first that holds is its reason code:
  *   `repeated_paragraph`  a full sentence (ends in . ? or !) of 4+ words or 20+ characters that is, word for
- *                          word, an earlier line of this reply;
+ *                          word, the line directly above it;
  *   `other_language`      a full sentence clearly in English or Spanish, and not a name, where everything before
  *                          it is clearly in the OTHER language and the visitor's latest message is not in the
  *                          line's language;
  *   `working_notes`       two or more distinct signs it talks about the conversation ("no tool", a tool's name,
- *                          "the visitor said", "reply was", "already asks"), and no "you", "your", "our", "usted",
- *                          "su" or "nuestro".
+ *                          "the visitor said", "reply was", "already asks"), and no "you", "your", "our", "us",
+ *                          "usted", "su", "nos" or "nuestro".
  * A line under a line ending in ":" is a labelled value and never goes as a repeat or for its language. Anything
  * not clearly one language counts as neither, so a name, an address, a price or a list line stays.
  * When nothing goes, the reply comes back as the same string, byte for byte.
@@ -58,12 +58,14 @@ const NOTE_SIGNS = [
   /\balready ask(?:s|ed)\b/i,
 ];
 /** A line that speaks to someone is for the visitor; the leaked notes never do. */
-const SPEAKS_TO_SOMEONE = /\b(?:you|your|our|usted|su|nuestr[oa]s?)\b/i;
+const SPEAKS_TO_SOMEONE = /\b(?:you|your|our|us|usted|su|nos|nuestr[oa]s?)\b/i;
 
 function whyDrop(line: string, before: string[], visitorText: string): ReplyGuardReason | null {
   // A line under a label ("Martes 14:") is that label's value, whatever it repeats or whatever language it is in.
   const labelled = /:\s*$/.test(before.at(-1)!);
-  if (!labelled && isSentence(line) && isLong(line) && before.some((b) => same(b) === same(line))) return "repeated_paragraph";
+  // Only against the line DIRECTLY above (after any trailing line already dropped): the same hours under two branch
+  // names is two answers, the same question twice in a row is one.
+  if (!labelled && isSentence(line) && isLong(line) && same(before.at(-1)!) === same(line)) return "repeated_paragraph";
   const lang = isSentence(line) && !looksLikeName(line) ? langOf(line, 3) : null;
   const prior = langOf(before.join("\n"), 3);
   if (lang && prior && lang !== prior && !labelled && langOf(visitorText, 1) !== lang) return "other_language";

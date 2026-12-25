@@ -68,6 +68,12 @@ describe("guardReply: legitimate replies come back exactly as written", () => {
     ["three questions each answered with a short yes", "Sí.\nSí.\nSí.", "¿Tienen estacionamiento? ¿Música? ¿Comida?"],
     ["the same full sentence under two labels", "Martes 14:\nAbrimos a las 9 de la mañana.\nMiércoles 15:\nAbrimos a las 9 de la mañana.", "¿A qué hora abren?"],
     ["the same hours for two locations, as list lines", "1200 North Main Street\nMonday to Friday 8 AM to 5 PM\n300 South 10th Street\nMonday to Friday 8 AM to 5 PM", "What are your hours?"],
+    // Fix round 2: a repeat counts only against the line directly above, so a value under an uncoloned label stays.
+    ["the same hours under two branch names", "Sucursal McAllen\nLunes a viernes de 8 a 5.\nSucursal Edinburg\nLunes a viernes de 8 a 5.", "¿Qué horario tienen?"],
+    ["the same address under two office names", "North office\nWe are at 1200 North Main Street, Suite B.\nSouth office\nWe are at 1200 North Main Street, Suite B.", "Where are your offices?"],
+    ["the same inclusion under two package names", "Paquete Silver\nIncluye mesas y sillas.\nPaquete Gold\nIncluye mesas y sillas.", "¿Qué incluyen los paquetes?"],
+    ["a note-like line that asks the visitor to text us", "Yes, you can reach the team by text.\nIf the caller has no signal, no tool call is needed; just text us.", "What if I have no signal?"],
+    ["a short English sentence after Spanish, under the line's marker minimum", "Claro, el salón tiene capacidad para 250 personas.\nParking is free.", "¿Tienen estacionamiento?"],
     ["a warranty line with one note phrase and the word tool", "Yes, the warranty covers that.\nThe original user has to bring the tool and the receipt.", "Is a broken drill covered?"],
     ["a policy line that matches two note phrases but speaks to the visitor", "Yes, we can reset it.\nThe caller has to be on the account, and if you already asked for a reset, we will call you.", "Can you reset my password?"],
     // Fix round 1, Important 2: trade sentences that only look like notes.
