@@ -334,6 +334,44 @@ export function strayErrorTurn(code: string): TranscriptTurn {
   return { role: "tool", text: `realtime error while no response was pending: ${code}. This item FAILED.` };
 }
 
+/** What a Realtime `response.done` event carries about its response (the fields the runner reads). */
+export type RealtimeDone = {
+  status?: string;
+  status_details?: { error?: { code?: string; type?: string; message?: string } | null } | null;
+  usage?: { total_tokens?: number } | null;
+};
+
+/** Half of the organization's 200,000 tokens a minute, which gpt-realtime and gpt-realtime-2.1 SHARE with
+ *  each other and with live calls: a run never takes the room a real caller's reply needs. */
+export const REALTIME_TPM_BUDGET = 100_000;
+export const MAX_RATE_LIMIT_RETRIES = 5;
+
+/** How a `response.done` ended. A refused response (rate limit) arrives as `status: "failed"` with NO text,
+ *  not as an `error` event: read as a reply, it is a silent Sofía and an item that "played" (seen 2026-12-25,
+ *  two runs at once). `retry` waits what the refusal asks, at least 2 s and
+ *  at most 5 s. Anything but `completed` or a rate limit fails the item with its code. */
+export function realtimeDoneOutcome(response: RealtimeDone | undefined):
+  { kind: "ok" } | { kind: "retry"; waitMs: number } | { kind: "failed"; code: string } {
+  if (response?.status === "completed") return { kind: "ok" };
+  const error = response?.status_details?.error;
+  if (response?.status === "failed" && error?.code === "rate_limit_exceeded") {
+    const asked = /try again in ([\d.]+)(ms|s)/.exec(error.message ?? "");
+    const ms = asked ? Number(asked[1]) * (asked[2] === "s" ? 1000 : 1) : 0;
+    return { kind: "retry", waitMs: Math.min(5000, Math.max(2000, Math.ceil(ms))) };
+  }
+  return { kind: "failed", code: error?.code ?? error?.type ?? response?.status ?? "no status" };
+}
+
+/** The pause after a response of `totalTokens`, so a run averages at most `budgetTpm` tokens a minute. */
+export function paceDelayMs(totalTokens: number | undefined, budgetTpm: number = REALTIME_TPM_BUDGET): number {
+  if (!totalTokens || totalTokens <= 0) return 0;
+  return Math.ceil((totalTokens / budgetTpm) * 60_000);
+}
+
+export function failedResponseTurn(code: string): TranscriptTurn {
+  return { role: "tool", text: `realtime response did not complete: ${code}. This item FAILED.` };
+}
+
 /** An item that failed with a transcript worth keeping: the script writes these turns, then counts it failed. */
 export class CorpusItemFailed extends Error {
   constructor(message: string, readonly turns: TranscriptTurn[]) {
