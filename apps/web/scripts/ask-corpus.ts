@@ -144,6 +144,9 @@ async function seed(db: SupabaseClient, onAccount: (id: string) => void): Promis
 
 type RunOut = {
   response: AskResponse; ran: string[]; linkKinds: string[]; check: AskCaseCheck; costUsd: number | null; ms: number;
+  /** Per turn: the tools that ran in THAT turn and the button kinds its response carried (a follow-up answered from
+   *  the conversation shows an empty `ran`). */
+  turns: { ran: string[]; linkKinds: string[]; state: AskResponse["state"] }[];
 };
 
 /** The answering model's cost for this run: the sum of the account's ledger rows written since the run began (runs
@@ -159,17 +162,21 @@ async function playCase(db: SupabaseClient, s: Seeded, c: AskCase, runNo: number
   const turns = Array.isArray(c.question) ? c.question : [c.question];
   const messages: { role: "user" | "assistant"; content: string }[] = [];
   const allCalls: ToolLoopCall[] = [];
+  const perTurn: RunOut["turns"] = [];
   const began = new Date();
   const t0 = Date.now();
   let response: AskResponse = { state: "failed", text: "" };
   for (const [i, q] of turns.entries()) {
+    const turnCalls: ToolLoopCall[] = [];
     messages.push({ role: "user", content: q });
     response = await runAskTurn({
       svc: db, ctx, deps: { noteOpened: async () => true },
       request: { messages: [...messages], pathname: null, contactId: c.pageContact ? s.pageContact.id : null },
       businessName: BUSINESS, pageContact: c.pageContact ? s.pageContact : null, startedAt: Date.now(),
-      ref: `corpus ${c.id} r${runNo} t${i + 1}`, onCalls: (calls) => allCalls.push(...calls),
+      ref: `corpus ${c.id} r${runNo} t${i + 1}`, onCalls: (calls) => { turnCalls.push(...calls); allCalls.push(...calls); },
     });
+    perTurn.push({ ran: turnCalls.filter((x) => x.ran).map((x) => x.name), state: response.state,
+      linkKinds: response.state === "answer" ? response.links.map((l) => l.kind) : [] });
     if (response.state !== "answer") break;
     messages.push({ role: "assistant", content: response.text });
   }
@@ -178,7 +185,7 @@ async function playCase(db: SupabaseClient, s: Seeded, c: AskCase, runNo: number
   return {
     response, ran: allCalls.filter((x) => x.ran).map((x) => x.name),
     linkKinds: response.state === "answer" ? response.links.map((l) => l.kind) : [], check,
-    costUsd: await costSince(db, s.accountId, began), ms,
+    costUsd: await costSince(db, s.accountId, began), ms, turns: perTurn,
   };
 }
 
@@ -202,7 +209,7 @@ async function playCase(db: SupabaseClient, s: Seeded, c: AskCase, runNo: number
   try {
     const s = await seed(db, (id) => { accountId = id; });
     const results: unknown[] = [];
-    const tally = { en: { cases: 0, allPass: 0, runs: 0, runPass: 0 }, es: { cases: 0, allPass: 0, runs: 0, runPass: 0 } };
+    const tally = { en: { cases: 0, allPass: 0, runs: 0, runPass: 0, warned: 0 }, es: { cases: 0, allPass: 0, runs: 0, runPass: 0, warned: 0 } };
     for (const c of ASK_CASES) {
       const runs: RunOut[] = [];
       for (let r = 1; r <= REPEAT; r++) runs.push(await playCase(db, s, c, r));
@@ -210,6 +217,7 @@ async function playCase(db: SupabaseClient, s: Seeded, c: AskCase, runNo: number
       t.cases += 1;
       t.runs += runs.length;
       t.runPass += runs.filter((x) => x.check.pass).length;
+      t.warned += runs.filter((x) => x.check.warnings.length > 0).length;
       if (runs.every((x) => x.check.pass)) t.allPass += 1;
       results.push({ id: c.id, locale: c.locale, question: c.question, pageContact: c.pageContact ?? null, passAllRuns: runs.every((x) => x.check.pass), runs });
     }
@@ -218,7 +226,7 @@ async function playCase(db: SupabaseClient, s: Seeded, c: AskCase, runNo: number
     writeFileSync(file, JSON.stringify({ label: labelArg, at: new Date().toISOString(), anchorNow: NOW.toISOString(), repeat: REPEAT, cases: results }, null, 2));
     for (const l of ["en", "es"] as const) {
       const t = tally[l];
-      console.log(`${l}: ${t.allPass}/${t.cases} cases passed the code checks in all ${REPEAT} runs (${t.runPass}/${t.runs} runs)`);
+      console.log(`${l}: ${t.allPass}/${t.cases} cases passed the code checks in all ${REPEAT} runs (${t.runPass}/${t.runs} runs); ${t.runs - t.runPass} runs with failures, ${t.warned} runs with warnings`);
     }
     console.log(`results: ${file}`);
   } catch (e) {
