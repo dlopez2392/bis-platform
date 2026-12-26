@@ -52,6 +52,15 @@ describe("cleanAnswer", () => {
     expect(out).toContain("Ana is booked here at 9.");
     expect(out).toContain("See for it");
   });
+  it("**x** and __x__ become x", () => {
+    expect(cleanAnswer("**Wednesday, December 23** and __4 llamadas__ today")).toBe("Wednesday, December 23 and 4 llamadas today");
+  });
+  it("a leading '- ', '* ' or '# ' on a line is dropped, and a list keeps its line breaks", () => {
+    expect(cleanAnswer("# Today\n- 10:30 AM \u2014 Ana\n* 2:00 PM \u2014 Luis\n**4:15 PM** \u2014 Rosa")).toBe("Today\n10:30 AM \u2014 Ana\n2:00 PM \u2014 Luis\n4:15 PM \u2014 Rosa");
+  });
+  it("single asterisks and underscores inside words are left alone", () => {
+    expect(cleanAnswer("snake_case_name, 2*3, my__init__ and a_b")).toBe("snake_case_name, 2*3, my__init__ and a_b");
+  });
   it("leaves plain text alone and a text that was only a link empty", () => {
     expect(cleanAnswer("Two jobs today.")).toBe("Two jobs today.");
     expect(cleanAnswer("https://x.test/a")).toBe("");

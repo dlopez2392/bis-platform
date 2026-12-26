@@ -32,6 +32,10 @@ export function cleanAnswer(text: string): string {
     .replace(/\/dashboard\/\S*/g, "")
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "")
     .replace(/\(\s*\)/g, "")
+    // The panel shows plain text: emphasis markers and list/heading leaders that slip through go; line breaks stay.
+    .replace(/\*\*([^*\n]+?)\*\*/g, "$1")
+    .replace(/(?<![\w_])__([^_\n]+?)__(?![\w_])/g, "$1")
+    .replace(/^[ \t]*(?:[-*]|#{1,6})[ \t]+/gm, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/ +([.,;:!?])/g, "$1")
     .replace(/[ \t]+\n/g, "\n")

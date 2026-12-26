@@ -58,4 +58,9 @@ describe("askSystemPrompt", () => {
     expect(p).toMatch(/Today is \w+, December \d+, 2026\./);
     expect(askSystemPrompt({ ...base, locale: "es", timezone: "Not/AZone" })).not.toContain("Not/AZone");
   });
+
+  it("both languages carry the plain-text rule", () => {
+    expect(askSystemPrompt({ ...base, locale: "en" })).toMatch(/plain text only: no markdown, no asterisks/);
+    expect(askSystemPrompt({ ...base, locale: "es" })).toMatch(/texto sencillo: sin markdown, sin asteriscos/);
+  });
 });
