@@ -561,12 +561,24 @@ test("an embedded booking page holds its layout while the zone and the times arr
       for (const entry of list.getEntries()) shifts.push((entry as unknown as { value: number }).value);
     }).observe({ type: "layout-shift", buffered: true });
   });
+  // The times are asked for by a POST to the page's own address. Held back a
+  // second, so the loading state is on screen long enough to look at.
+  await page.route((url) => url.pathname.startsWith("/b/"), async (route) => {
+    if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.continue();
+  });
   const frame = page.frameLocator("#b");
 
   /** Loads the host fresh, waits for the zone and the times, and returns what moved. */
   const settle = async () => {
     await page.goto("about:blank");
     await page.goto(hostUrl);
+    // While the skeleton is up the footer keeps its place and is not shown.
+    // This is what pins the rule on the CLOSED day, whose jump (0.005) is
+    // under the limit below on its own. MUTATION: delete the rule in
+    // booking-css.ts and the footer is visible here — this FAILS.
+    await expect(frame.locator(".bis-booking-skeletons")).toBeVisible({ timeout: 30_000 });
+    await expect(frame.getByText("Powered by BIS")).toBeHidden();
     await expect(frame.locator(".bis-booking-tzlabel")).toContainText("Times shown in", { timeout: 30_000 });
     await expect(frame.locator(".bis-booking-skeletons")).toHaveCount(0, { timeout: 15_000 });
     // Hidden only while the times load: it has to come back.
@@ -593,8 +605,10 @@ test("an embedded booking page holds its layout while the zone and the times arr
     await expect(frame.locator(".bis-booking-empty")).toBeVisible();
     expect(closed.max, `a closed day; layout shifts inside the frame: ${closed.seen}`).toBeLessThanOrEqual(0.01);
   } finally {
-    await page.unrouteAll({ behavior: "ignoreErrors" });
+    // The restore FIRST: `unrouteAll` throws on a page a timeout has already
+    // closed, and the calendar must go back whatever happened to the page.
     await updateCalendarSettings(db, fixture!.accountId, prior, ACTOR)
       .catch((e) => console.error(`booking shift e2e: calendar restore failed: ${String(e)}`));
+    await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
   }
 });

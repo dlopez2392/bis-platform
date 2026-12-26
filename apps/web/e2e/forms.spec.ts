@@ -423,8 +423,9 @@ test("an embedded form lays out from its own document, and nothing in it shifts 
     // And the sheets that did arrive in step 1 changed nothing about where the form sits.
     expect({ ...bare, shifts: [] }).toEqual({ ...styled, shifts: [] });
   } finally {
-    await page.unrouteAll({ behavior: "ignoreErrors" });
+    // The row FIRST: `unrouteAll` throws on a page a timeout has already closed.
     await db.from("forms").delete().eq("public_id", publicId);
+    await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
   }
 });
 
