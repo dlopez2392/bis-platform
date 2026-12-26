@@ -6,7 +6,7 @@
 import { getContact, listAccountWork } from "@bis/db";
 import { callsAndMessages, appointments, needsAttention, findCustomers, type StaffReadContext } from "@/lib/tools/staff/read";
 import { STAFF_TOOL_SPECS } from "@/lib/tools/staff/specs";
-import type { ToolSpec } from "@/lib/tools/belt";
+import { errorClass, type ToolSpec } from "@/lib/tools/belt";
 import { loadSummary, loadNextUp, loadRecent } from "@/lib/record/loaders";
 import { makeTr } from "@/lib/record/copy";
 import { factsView } from "@/lib/record/record-facts";
@@ -41,9 +41,15 @@ export type AskToolDeps = { noteOpened: (contactId: string) => Promise<boolean> 
 export type CustomerDetails =
   | { ok: false; error: "bad_id" | "not_found" }
   | { ok: true; id: string; name: string | null; phone: string | null; email: string | null;
-      facts: string[]; next: string[]; openTodos: number; recent: { when: string; what: string; by: string }[] };
+      facts: string[]; next: string[]; openTodos: number | null; recent: { when: string; what: string; by: string }[] };
 
 const NOT_FOUND = { ok: false, error: "not_found" } as const;
+const WHAT_MAX = 300;
+/** At most `max` characters, cut on a character boundary (never inside a surrogate pair), ending with an ellipsis. */
+function cut(v: string, max: number): string {
+  const chars = Array.from(v);
+  return chars.length <= max ? v : chars.slice(0, max - 1).join("").trimEnd() + "\u2026";
+}
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
 
 /** A view builder that throws costs its section (the drawer route's own rule), never the answer. */
@@ -72,7 +78,11 @@ async function customerDetails(c: StaffReadContext, deps: AskToolDeps, args: Rec
   const tr = makeTr(c.locale);
   const [summary, nextUp, recent, work] = await Promise.all([
     loadSummary(c.db, c.accountId, id), loadNextUp(c.db, c.accountId, id, c.now), loadRecent(c.db, c.accountId, id),
-    listAccountWork(c.db, c.accountId),
+    // The count of open To-dos is one read among several: if it fails the answer says null, it does not vanish.
+    listAccountWork(c.db, c.accountId).catch((e: unknown) => {
+      console.error(`ask customer_details: open to-dos read failed for account ${c.accountId}: ${errorClass(e)}`);
+      return null;
+    }),
   ]);
   const view = summary.status === "ready"
     ? soft("summary", c.accountId, () => factsView({ createdAt: contact.created_at, facts: summary.facts }, { zone: c.timezone, now: c.now, tr }))
@@ -80,6 +90,7 @@ async function customerDetails(c: StaffReadContext, deps: AskToolDeps, args: Rec
   const up = nextUp.status === "ready" ? soft("next up", c.accountId, () => nextUpView(nextUp.data, { zone: c.timezone, now: c.now, tr })) : null;
   const rows = recent.status === "ready"
     ? soft("recent", c.accountId, () => recentRowsView(timelineRows(recent.page.items, {
+      // viewerId null: Ask has no signed-in viewer on this read, so no row is marked as "you"; authors read by name.
       zone: c.timezone, tr, author: { viewerId: null, names: recent.names, personaName: recent.personaName, tr },
     }), (contact.language as "en" | "es" | null) ?? ""))
     : null;
@@ -89,10 +100,10 @@ async function customerDetails(c: StaffReadContext, deps: AskToolDeps, args: Rec
     ok: true, id, name, phone: text(contact.phone), email: text(contact.email),
     facts: view ? [...view.line, ...(view.missing ? [view.missing] : [])] : [],
     next: up ? [...up.rows.map((r) => (r.kind === "booking" ? r.label : `${r.title} · ${r.detail}`)), ...(up.undated ? [up.undated] : [])] : [],
-    openTodos: work.filter((w) => w.contactId === id).length,
+    openTodos: work ? work.filter((w) => w.contactId === id).length : null,
     recent: (rows ?? []).map((r) => ({
       when: r.time,
-      what: [r.verb, r.detail, r.excerpt?.text].filter((x): x is string => !!x).join(" · "),
+      what: cut([r.verb, r.detail, r.excerpt?.text].filter((x): x is string => !!x).join(" · "), WHAT_MAX),
       by: r.mark.label,
     })),
   };

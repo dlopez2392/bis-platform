@@ -15,6 +15,13 @@ vi.mock("@/lib/ai/gateway", () => ({
 const runAskTool = vi.fn<(c: unknown, d: unknown, name: string, args: Record<string, unknown>) => Promise<unknown>>();
 vi.mock("./tools", async (orig) => ({ ...(await orig<typeof import("./tools")>()), runAskTool: (...a: Parameters<typeof runAskTool>) => runAskTool(...a) }));
 
+const linksFor = vi.hoisted(() => vi.fn());
+vi.mock("./links", async (orig) => {
+  const real = await orig<typeof import("./links")>();
+  linksFor.mockImplementation(real.linksFor);
+  return { ...real, linksFor: (...a: Parameters<typeof real.linksFor>) => linksFor(...a) };
+});
+
 import { runAskTurn, cleanAnswer, ASK_MAX_TOOL_CALLS, ASK_TOTAL_MS, ASK_PER_CALL_MS } from "./turn";
 
 const A = "22222222-2222-4222-8222-222222222222";
@@ -32,7 +39,7 @@ const run = (over: Partial<Parameters<typeof runAskTurn>[0]> = {}, locale: "en" 
 
 let logs: ReturnType<typeof vi.spyOn>[];
 beforeEach(() => {
-  aiComplete.mockReset(); runAskTool.mockReset(); delete process.env.AI_GATEWAY_OFF;
+  aiComplete.mockReset(); runAskTool.mockReset(); linksFor.mockClear(); delete process.env.AI_GATEWAY_OFF;
   logs = [vi.spyOn(console, "log").mockImplementation(() => {}), vi.spyOn(console, "error").mockImplementation(() => {}), vi.spyOn(console, "warn").mockImplementation(() => {})];
 });
 afterEach(() => { vi.restoreAllMocks(); delete process.env.AI_GATEWAY_OFF; });
@@ -133,5 +140,19 @@ describe("runAskTurn", () => {
     const printed = JSON.stringify(logs.flatMap((s) => s.mock.calls));
     expect(logs.flatMap((s) => s.mock.calls).length).toBeGreaterThan(0); // the spies see the failures, so silence is not vacuous
     for (const secret of ["SECRET-QUESTION", "SECRET-ARG", "SECRET-RESULT", "SECRET-THROW"]) expect(printed).not.toContain(secret);
+  });
+
+  it("the outer catch holds: a throw after the loop is failed, onCalls fires once, only the error class is logged", async () => {
+    aiComplete.mockResolvedValueOnce(ok("Ana is booked."));
+    class LinkBoom extends Error { constructor() { super("SECRET-LINK-MESSAGE"); this.name = "LinkBoom"; } }
+    linksFor.mockImplementationOnce(() => { throw new LinkBoom(); });
+    const onCalls = vi.fn();
+    const r = await run({ onCalls });
+    expect(r).toEqual({ state: "failed", text: t(m, "ask.failed", "en") });
+    expect(onCalls).toHaveBeenCalledTimes(1);
+    const printed = JSON.stringify(logs.flatMap((s) => s.mock.calls));
+    expect(printed).toContain("LinkBoom");
+    expect(printed).not.toContain("SECRET-LINK-MESSAGE");
+    expect(printed).not.toContain("Ana is booked");
   });
 });

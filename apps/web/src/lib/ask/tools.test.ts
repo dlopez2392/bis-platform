@@ -119,6 +119,28 @@ describe("customer_details", () => {
     expect(o.recent[0]!.by).not.toBe("");
   });
 
+  it("a failed open-to-dos read costs only that number: openTodos null, the rest answered, only the class logged", async () => {
+    r.work.mockRejectedValue(Object.assign(new TypeError("SECRET-WORK-FAILURE"), {}));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const out = await runAskTool(ctx(), deps(), "customer_details", { id: K1 }) as { ok: boolean; name: string; openTodos: number | null; recent: unknown[] };
+    expect(out).toMatchObject({ ok: true, name: "Ana Rivera", openTodos: null });
+    expect(out.recent).toHaveLength(1);
+    const printed = JSON.stringify(err.mock.calls);
+    expect(printed).toContain("TypeError");
+    expect(printed).not.toContain("SECRET-WORK-FAILURE");
+    err.mockRestore();
+  });
+
+  it("each recent line is cut to 300 characters on a character boundary, ending with an ellipsis", async () => {
+    const long = { ...note, note: { ...note.note, body: "\u{1F600}".repeat(1000) } };
+    r.recent.mockResolvedValue({ status: "ready", page: { items: [long], failed: [], sources: ["notes"] }, names: {}, personaName: null });
+    const out = await runAskTool(ctx(), deps(), "customer_details", { id: K1 }) as { recent: { what: string }[] };
+    const what = out.recent[0]!.what;
+    expect(Array.from(what).length).toBeLessThanOrEqual(300);
+    expect(what.endsWith("\u2026")).toBe(true);
+    expect(what).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/); // no half of a surrogate pair
+  });
+
   it("follows merged_into ONE hop on the same client and reports the kept record", async () => {
     r.getContact.mockImplementation(async (_db: unknown, _a: string, id: string) =>
       id === K1 ? contact({ merged_into: K2 }) : contact({ id: K2, first_name: "Ana", last_name: "Kept" }));
