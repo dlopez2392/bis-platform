@@ -9007,8 +9007,8 @@ export const m = {
   "ask.refused.slowDown.es": "Fueron muchas preguntas en poco tiempo. Espere unos minutos y vuelva a preguntar.",
   // Ask panel PR 2: says WHY (paused for billing) and what brings it back, the page the paused banner names, without
   // a third person: the same line is read by the Owner, Staff and the agency.
-  "ask.refused.paused": "Questions are off while this account is paused for billing. They come back on by themselves once the payment on the Plan and billing page goes through.",
-  "ask.refused.paused.es": "Las preguntas están apagadas mientras esta cuenta esté en pausa por facturación. Vuelven solas en cuanto se complete el pago en la página de Plan y facturación.",
+  "ask.refused.paused": "Questions are off while this account is paused for billing. They come back when the account is active again. The Plan and billing page shows what it needs.",
+  "ask.refused.paused.es": "Las preguntas están apagadas mientras esta cuenta esté en pausa por facturación. Vuelven cuando la cuenta esté activa de nuevo. La página de Plan y facturación muestra qué hace falta.",
   "ask.failed": "We couldn't answer that this time. Try asking again in a moment.",
   "ask.failed.es": "No pudimos responder esta vez. Intente de nuevo en un momento.",
   // The Ask panel itself (PR 2): the topbar button, the right-side sheet, its empty state and its states.
