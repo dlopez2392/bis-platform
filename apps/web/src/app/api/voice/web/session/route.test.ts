@@ -160,6 +160,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -346,6 +347,8 @@ describe("POST /api/voice/web/session — today's status and the closed days (S-
   });
 
   it("the closed days reach the demo's CLOSED DAYS block, read live", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z")); // before the Dec 24-25 closure, so it is still ahead whatever today is
     listClosedDaysFromMock.mockResolvedValue([
       { id: "cd1", account_id: "acct1", starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", created_by: "owner_1", created_at: "2026-10-01T00:00:00Z" },
     ]);
