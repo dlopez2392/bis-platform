@@ -67,7 +67,10 @@ function webChatMessages(now: Date): Msg[] {
 const CAPTURE_ARGS = JSON.stringify({ fullName: "Pat Example", phone: "956-555-0142", email: "", need: "Leaking faucet" });
 const CAPTURE_RESULT = JSON.stringify({ ok: true, message: "Saved. The team will reach out." });
 
-function taskMessages(task: Exclude<AiTask, "web_chat">, now: Date): Msg[] {
+/** The tasks this spike measures. The Ask panel is not one: it is a multi-round tool loop, measured on its own. */
+const SPIKE_TASKS = AI_TASK_NAMES.filter((t): t is Exclude<AiTask, "ask_panel"> => t !== "ask_panel");
+type SpikeTask = Exclude<AiTask, "web_chat" | "ask_panel">;
+function taskMessages(task: SpikeTask, now: Date): Msg[] {
   switch (task) {
     case "call_summary": // voice/summary-service.ts
       return [
@@ -110,7 +113,7 @@ export function variantsFor(task: AiTask): Variant[] {
 }
 
 function chatBody(task: AiTask, v: Variant, now: Date): Msg {
-  const messages = task === "web_chat" ? webChatMessages(now) : taskMessages(task, now);
+  const messages = task === "web_chat" ? webChatMessages(now) : taskMessages(task as SpikeTask, now);
   if (v.shape === "followup") {
     messages.push({ role: "assistant", content: null, tool_calls: [{ id: "call_spike_1", type: "function", function: { name: "capture_lead", arguments: CAPTURE_ARGS } }] });
     messages.push({ role: "tool", tool_call_id: "call_spike_1", content: CAPTURE_RESULT });
@@ -275,7 +278,7 @@ export async function runModelSpike(fetchImpl: typeof fetch, key: string, opts: 
     "Synthetic messages shaped like each task's real one. An accepted variant ran 5 times, a refused one once.", ""].join("\n"));
   emit(modelsSection(await listModels(run)));
   const results: VariantResult[] = [];
-  for (const task of AI_TASK_NAMES) {
+  for (const task of SPIKE_TASKS) {
     const notes: string[] = [];
     if (!AI_TASKS[task].primary.params.maxOutput) notes.push(`${task} sends no cap today, so V2 is V1 and is not sent; V3 is V1 plus each effort.`);
     const mine: VariantResult[] = [];
@@ -296,6 +299,6 @@ export async function runModelSpike(fetchImpl: typeof fetch, key: string, opts: 
     if (run.stopped) break;
   }
   if (run.stopped) emit(`Stopped early at ${run.calls} calls: the ${Math.round(run.deadlineMs / 60_000)}-minute deadline.\n`);
-  const everyTaskAccepted = AI_TASK_NAMES.every((t) => results.some((r) => r.task === t && accepted(r)));
+  const everyTaskAccepted = SPIKE_TASKS.every((t) => results.some((r) => r.task === t && accepted(r)));
   return { markdown: chunks.join("\n"), everyTaskAccepted };
 }
