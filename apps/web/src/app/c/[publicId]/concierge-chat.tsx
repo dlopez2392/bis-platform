@@ -272,6 +272,18 @@ function getFramed(): boolean {
 function getServerFramed(): false {
   return false;
 }
+// The one request the server CAN place: `?chrome=bare` is asked for by a host
+// that draws its own header around a frame (the BIS website's Ask BIS panel),
+// so a bare page is drawn as framed from the first byte, with no header row.
+// Answering `false` there drew the brand row on the server and took it away
+// again at hydration, every time: the label and the whole log jumped up 40px
+// in front of the visitor, a layout shift of 0.05 inside the frame on every
+// load, whatever the stylesheets did. A bare address opened directly (nobody
+// is handed one) gets its header a moment later instead, when React learns
+// the truth, which is the cheaper way to be wrong.
+function getServerFramedBare(): true {
+  return true;
+}
 /** D-049's stored turns have no server-side answer either. */
 function getServerTurns(): null {
   return null;
@@ -309,8 +321,10 @@ export function ConciergeChat({
   /** `?chrome=bare`: the host draws its own header and close (the BIS
    *  website's Ask BIS panel), so a FRAMED page drops its header row rather
    *  than stacking a second brand and a second × under the host's. A direct
-   *  visit ignores it — there is no host chrome to stand in. Esc still
-   *  posts the close either way. */
+   *  visit ignores it — there is no host chrome to stand in — once React
+   *  has run: the server draws a bare page as framed (`getServerFramedBare`),
+   *  so a direct visit's header arrives at hydration. Esc still posts the
+   *  close either way. */
   bare?: boolean;
   /** S-47a: "{persona} · AI assistant" on Trial or On, null otherwise. Drawn as its own line at the top of
    *  the panel in EVERY mode: a bare framed panel drops the header row, and the label must not go with it. */
@@ -357,10 +371,13 @@ export function ConciergeChat({
   const bottom = useRef<HTMLDivElement>(null);
   // IMPORTANT 1 (fix round 2): this route is ALSO reached by a direct link —
   // the snippet card hands that link out — and there a × that posts to
-  // `window.parent` does nothing. The header row renders only once React
-  // knows this page is actually framed; `closeChat` and the two effects
-  // below keep their own `window.parent === window` guards untouched.
-  const framed = useSyncExternalStore(subscribeToNothing, getFramed, getServerFramed);
+  // `window.parent` does nothing. The × renders only once React knows this
+  // page is actually framed (a bare page is the one case the server guesses,
+  // the other way round: see `getServerFramedBare`); `closeChat` and the two
+  // effects below keep their own `window.parent === window` guards untouched.
+  const framed = useSyncExternalStore(
+    subscribeToNothing, getFramed, bare ? getServerFramedBare : getServerFramed,
+  );
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages.length, pending]);
 

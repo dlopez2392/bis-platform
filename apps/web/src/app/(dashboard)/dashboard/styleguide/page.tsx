@@ -88,7 +88,7 @@ import {
 import type { DisclosureResultsView as DisclosureResultsViewType } from "@/lib/voice/disclosure-results";
 import { PublicBrand } from "@/components/public-brand";
 import { EmbedSnippet } from "@/components/embed-snippet";
-import "@/app/c/[publicId]/concierge.css";
+import { CONCIERGE_CSS } from "@/app/c/[publicId]/concierge-css";
 import { m, type MessageKey } from "@/lib/messages";
 import { SpanishBodyFieldDemo } from "./spanish-body-field-demo";
 import { TradePickerDemo } from "./trade-picker-demo";
@@ -539,11 +539,16 @@ export default async function StyleguidePage({
 
         <Section
           title="Website assistant — launcher & message bubbles"
-          file="lib/forms/embed-script.ts (loader, served at app/embed.js/route.ts) · app/c/[publicId]/concierge-chat.tsx · concierge.css"
+          file="lib/forms/embed-script.ts (loader, served at app/embed.js/route.ts) · app/c/[publicId]/concierge-chat.tsx · concierge-css.ts"
         >
+          {/* The chat's rules are a string the public page carries in its own
+              document (`concierge-css.ts`), not a stylesheet this page can
+              import; the sample renders the same string, hoisted into <head>
+              the way `PublicBrand` above brings its own. */}
+          <style href="bis-concierge-sample" precedence="bis-public">{CONCIERGE_CSS}</style>
           <div
             className="flex w-full flex-wrap items-start gap-8"
-            // concierge.css's `.bis-msg-*` rules paint from `--form-accent`/
+            // The sheet's `.bis-msg-*` rules paint from `--form-accent`/
             // `--form-accent-foreground` — `publicFormTheme`'s own CTA pair,
             // set on the real `/c/[publicId]` page but never on a dashboard
             // route. Undefined here, `var(--form-accent, #6D28D9)` always

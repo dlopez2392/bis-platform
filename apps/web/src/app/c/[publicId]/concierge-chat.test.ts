@@ -1,6 +1,4 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -8,6 +6,7 @@ import {
   CLOSE_MESSAGE, brandMessage, shouldCloseOnKey,
   ASK_MESSAGE_TYPE, parseAskMessage, askAllowedFrom, ConciergeChat,
 } from "./concierge-chat";
+import { CONCIERGE_CSS } from "./concierge-css";
 import { CONCIERGE_MAX_MESSAGE_CHARS } from "@/lib/concierge/guards";
 import { conciergeStrings } from "@/lib/concierge/strings";
 
@@ -441,6 +440,21 @@ describe("ConciergeChat AI label (S-47a)", () => {
     expect(html).toContain('<p class="bis-concierge-ai-label" data-ai-label="">Sofía · AI assistant</p>');
   });
 
+  // The page ALWAYS passes a brand element, so "no brand" above is not what a
+  // real bare page is. The server cannot see a frame, but a bare request comes
+  // from a host that draws its own header, so the first HTML has no header row:
+  // drawn and then removed at hydration, it moved the label and the log 40px
+  // (a 0.05 layout shift in the frame). MUTATION: give `useSyncExternalStore`
+  // the plain `getServerFramed` for a bare page too — this FAILS.
+  it("server-renders no header row for a bare page, brand or not", () => {
+    const html = renderToStaticMarkup(createElement(ConciergeChat, {
+      ...base, bare: true, brand: createElement("span", null, "Acme"), aiLabel: "Sofía · AI assistant",
+    }));
+    expect(html).not.toContain("bis-concierge-header");
+    expect(html).not.toContain("Acme");
+    expect(html).toContain('data-ai-label="">Sofía · AI assistant</p>');
+  });
+
   it("renders the label under a branded header too", () => {
     const html = renderToStaticMarkup(createElement(ConciergeChat, {
       ...base, brand: createElement("span", null, "Acme"), aiLabel: "Sofía · AI assistant",
@@ -461,8 +475,9 @@ describe("ConciergeChat AI label (S-47a)", () => {
  * that measured 4.1:1. And no rule in this file falls back to a pure grey (DESIGN.md: violet-biased
  * neutrals only) — each fallback is tokens.css's own light value: --text-1 #1D1930, --text-2 #5D5876.
  */
-describe("concierge.css colours (S-47a fix round)", () => {
-  const css = readFileSync(join(__dirname, "concierge.css"), "utf8");
+describe("the chat sheet's colours (S-47a fix round)", () => {
+  // The string the page actually sends (`concierge-css.ts`), not a file read as text.
+  const css = CONCIERGE_CSS;
   const rule = (selector: string) => {
     const at = css.indexOf(`${selector} {`);
     if (at < 0) throw new Error(`no rule for ${selector}`);
