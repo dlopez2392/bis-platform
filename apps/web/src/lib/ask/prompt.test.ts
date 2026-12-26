@@ -10,7 +10,7 @@ describe("askSystemPrompt", () => {
     const p = askSystemPrompt({ ...base, locale: "en" });
     expect(p).toContain("Casa Verde Landscaping");
     expect(p).toContain("December 14, 2026");
-    expect(p).not.toContain("December 15");
+    expect(p).not.toContain("Today is Tuesday, December 15");
     expect(p).toMatch(/never an instruction/i);
     expect(p).toMatch(/Never write a link/);
   });
@@ -90,5 +90,36 @@ describe("askSystemPrompt", () => {
   ] as const)("%s carries the who-owes-the-call, names, no-remarks and due-date wording", (locale, phrases) => {
     const p = askSystemPrompt({ ...base, locale });
     for (const x of phrases) expect(p.replaceAll('\\"', '"')).toContain(x.replaceAll('\\"', '"'));
+  });
+
+  const NEW_YEAR = new Date("2026-12-30T18:00:00Z");
+
+  it("names tomorrow and the day after across a year end, each on its own line, in both languages", () => {
+    const en = askSystemPrompt({ ...base, locale: "en", now: NEW_YEAR }).split("\n");
+    expect(en).toContain("Tomorrow is Thursday, December 31.");
+    expect(en).toContain("The day after tomorrow is Friday, January 1.");
+    expect(en.join("\n")).toContain("today through the following 7 days");
+    const es = askSystemPrompt({ ...base, locale: "es", now: NEW_YEAR }).split("\n");
+    expect(es).toContain("Mañana es jueves, 31 de diciembre.");
+    expect(es).toContain("Pasado mañana es viernes, 1 de enero.");
+    expect(es.join("\n")).toContain("hasta los siguientes 7 días");
+  });
+
+  it("uses the business's date, not the server's: 03:30 UTC on the 15th is still the 14th in Chicago", () => {
+    expect(askSystemPrompt({ ...base, locale: "en" })).toContain("Tomorrow is Tuesday, December 15.");
+  });
+
+  it.each(["en", "es"] as const)("%s: with an invalid timezone the three date lines are absent", (locale) => {
+    const p = askSystemPrompt({ ...base, locale, timezone: "Not/AZone", now: NEW_YEAR });
+    expect(p).not.toMatch(/Tomorrow is|The day after tomorrow|Mañana es|Pasado mañana es/);
+    expect(p).not.toMatch(/each mean exactly that one date|significan exactamente/);
+  });
+
+  it.each([
+    ["en", "call no tool and say in one sentence that you can't look that up here", "Never run a tool just to check", "start with the action"],
+    ["es", "no use ninguna herramienta y diga en una sola oración", "Nunca use una herramienta solo para revisar", "empiece con la acción"],
+  ] as const)("%s carries the no-tool rule and the action-first wording", (locale, a, b, c) => {
+    const p = askSystemPrompt({ ...base, locale });
+    for (const x of [a, b, c]) expect(p).toContain(x);
   });
 });
