@@ -16,10 +16,12 @@
 --      record_summary). The SET clause is 0096's pg_catalog, pg_temp, never 0086's '' (0096's rule for a create or
 --      replace: copying '' would undo 0096 for this function).
 --   4. ask_turns: one row per Ask turn a person was allowed, who and when only. It holds NO question text and no
---      answer. RLS on with no policy; anon and authenticated hold nothing; service_role reads; ask_turn_claim is
---      the only writer. account_id cascades: a turn is derived scratch state, so it is off the teardown list
---      (account-teardown.ts) for call_usage's reason, and the account's own delete carries it away.
---   5. ask_turn_claim(account, person, month): takes an advisory lock on the person (count and insert are one step
+--      answer. RLS on with no policy; anon and authenticated hold nothing (on its id sequence either, 0111's
+--      revoke); service_role reads; ask_turn_claim is the only writer. account_id cascades: a turn is derived
+--      scratch state, so it is off the teardown list (account-teardown.ts) for call_usage's reason, and the
+--      account's own delete carries it away. Old turns are pruned only by their own person's next claim.
+--   5. ask_turn_claim(account, person, month): refuses a null (22004), a month that is not real or a person id
+--      that is not 1 to 128 characters (22023), takes an advisory lock on the person (count and insert are one step
 --      per person, so two racing claims cannot both take the last place), deletes this person's turns older than
 --      24 hours, then answers the FIRST that applies: global_off, account_off, over_allowance, rate_short (30 or
 --      more in the last 10 minutes), rate_day (100 or more in the last 24 hours, rolling), else inserts one turn and
@@ -128,9 +130,10 @@ create table public.ask_turns (
 );
 create index ask_turns_by_person on public.ask_turns (account_id, user_id, created_at desc);
 comment on table public.ask_turns is
-  'One row per Ask panel turn a person was allowed (ask_panel migration): who and when only. It holds no question text and no answer. Written by ask_turn_claim only; rows older than 24 hours are deleted by it.';
+  'One row per Ask panel turn a person was allowed (ask_panel migration): who and when only. It holds no question text and no answer. Written by ask_turn_claim only, which deletes a person''s turns older than 24 hours on that same person''s next claim; nothing else prunes them.';
 alter table public.ask_turns enable row level security;
 revoke all on public.ask_turns from anon, authenticated, service_role;
+revoke all on sequence public.ask_turns_id_seq from public, anon, authenticated, service_role;
 grant select on public.ask_turns to service_role;
 
 -- 5. The claim. Validates like ai_gate_check: a null is 22004, a month that is not real is 22023.
@@ -143,6 +146,9 @@ begin
   end if;
   if not (p_month similar to '[0-9]{4}-(0[1-9]|1[0-2])') then
     raise exception 'ask_turn_claim: p_month is not a month (YYYY-MM)' using errcode = '22023';
+  end if;
+  if char_length(p_user) not between 1 and 128 then
+    raise exception 'ask_turn_claim: p_user is not 1 to 128 characters' using errcode = '22023';
   end if;
   perform pg_advisory_xact_lock(hashtextextended(p_account::text || ':' || p_user, 0));
   delete from public.ask_turns t

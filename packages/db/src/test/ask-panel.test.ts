@@ -289,6 +289,18 @@ describe("ask_turn_claim: switches and the allowance", () => {
           .toEqual([m, "22023"]);
       expect(await turns(c, acct, "user_a")).toBe(0);
     }));
+
+  it("refuses a person id that is empty or over 128 characters with 22023 on every path: with the switch off and where the answer would be ok (fix round 1; mutation: drop the p_user check -> global_off / 23514 instead -> FAILS)", () =>
+    withRollback(async (c) => {
+      const acct = await seed(c);
+      const code = (u: string) => attempt(c, "select public.ask_turn_claim($1, $2, $3)", [acct, u, MONTH]).then(() => "accepted", (e) => e.code);
+      for (const u of ["", "u".repeat(129)]) expect([u.length, "would be ok", await code(u)]).toEqual([u.length, "would be ok", "22023"]);
+      expect(await claim(c, acct, "u".repeat(128))).toBe("ok");
+      await c.query("update ai_gateway_settings set enabled = false");
+      for (const u of ["", "u".repeat(129)]) expect([u.length, "switch off", await code(u)]).toEqual([u.length, "switch off", "22023"]);
+      const { rows: [n] } = await c.query<{ n: number }>("select count(*)::int as n from ask_turns where account_id = $1", [acct]);
+      expect(n!.n).toBe(1);
+    }));
 });
 
 describe("ask_turns and ask_turn_claim: who may touch them", () => {
@@ -302,6 +314,18 @@ describe("ask_turns and ask_turn_claim: who may touch them", () => {
       const { rows: [t] } = await c.query<{ rls: boolean; policies: number }>(
         "select c.relrowsecurity as rls, (select count(*)::int from pg_policies p where p.schemaname = 'public' and p.tablename = 'ask_turns') as policies from pg_class c where c.oid = 'public.ask_turns'::regclass");
       expect(t).toEqual({ rls: true, policies: 0 });
+    }));
+
+  it("anon and authenticated hold neither USAGE nor UPDATE on ask_turns_id_seq (fix round 1, 0111's sequence revoke; mutation: drop the sequence revoke -> the default privileges' grant stands -> FAILS)", () =>
+    withRollback(async (c) => {
+      const { rows } = await c.query<{ x: string }>(`
+        select r || ' ' || p || ' ' || has_sequence_privilege(r, 'public.ask_turns_id_seq', p)::text as x
+          from (values ('anon'), ('authenticated')) a(r)
+         cross join (values ('USAGE'), ('UPDATE'), ('SELECT')) d(p) order by 1`);
+      expect(rows.map((r) => r.x)).toEqual([
+        "anon SELECT false", "anon UPDATE false", "anon USAGE false",
+        "authenticated SELECT false", "authenticated UPDATE false", "authenticated USAGE false",
+      ]);
     }));
 
   it("ask_turn_claim is service_role only, security definer, search_path pg_catalog, pg_temp (0096's rule; mutations: grant execute to authenticated; set search_path = '' -> FAILS)", () =>

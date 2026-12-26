@@ -23,9 +23,9 @@ import { withRollback, actAsOwner } from "./db";
  */
 
 /** The 40 SECURITY DEFINER functions in public and app since the ask_panel migration (0111's 39 and
- *  public.ask_turn_claim). The 39 SECURITY DEFINER functions in public and app at 0111 (0110's 38 and app.record_changes_capture). (0110's 38:
+ *  public.ask_turn_claim), with their whole proconfig after it. (0111's 39: 0110's 38 and app.record_changes_capture.) (0110's 38:
  *  0107's 37, 0108 and 0109 add none, 0110 adds
- *  app.contact_match_ids), with their whole proconfig after it. (0107's 37: 0106's 36 and app.bookings_slot_guard.) (0106's 36: 0103's 29, 0104 and 0105 add none, 0106 part A adds three:
+ *  app.contact_match_ids.) (0107's 37: 0106's 36 and app.bookings_slot_guard.) (0106's 36: 0103's 29, 0104 and 0105 add none, 0106 part A adds three:
  *  app.contacts_flag_pairs, public.dismiss_duplicate_pair, public.undismiss_duplicate_pair; part B adds four:
  *  app.follow_merge, app.follow_merge_related, public.merge_contacts, public.undo_contact_merge. 0103's 29: 0098's
  *  23, 0099-0102 add none, 0103 adds six.) */
