@@ -83,4 +83,12 @@ describe("askSystemPrompt", () => {
     const p = askSystemPrompt({ ...base, locale: "es" });
     for (const w of ["pendientes", "regresar la llamada", "tiene cita el viernes"]) expect(p).toContain(w);
   });
+
+  it.each([
+    ["en", ["Marisol Treviño needs a call back.", 'never "before" that date', "Answer with what is known", "never add, remove or change an accent", "does or does not say or include"]],
+    ["es", ["Hay que regresarle la llamada a Marisol Treviño.", 'nunca \"antes\" de esa fecha', "Responda con lo que se sabe", "nunca agregue, quite ni cambie un acento", "qué dice o no dice", 'nunca de "la empresa"', "a más tardar el 27 de diciembre"]],
+  ] as const)("%s carries the who-owes-the-call, names, no-remarks and due-date wording", (locale, phrases) => {
+    const p = askSystemPrompt({ ...base, locale });
+    for (const x of phrases) expect(p.replaceAll('\\"', '"')).toContain(x.replaceAll('\\"', '"'));
+  });
 });
