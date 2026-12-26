@@ -63,4 +63,24 @@ describe("askSystemPrompt", () => {
     expect(askSystemPrompt({ ...base, locale: "en" })).toMatch(/plain text only: no markdown, no asterisks/);
     expect(askSystemPrompt({ ...base, locale: "es" })).toMatch(/texto sencillo: sin markdown, sin asteriscos/);
   });
+
+  it.each([
+    ["en", ["look it up again with a tool", "unless a tool result says exactly that", "needsCallback: false only means", "do not repeat or paraphrase its content", "(956) 555-0102", "Sofía answered 4 calls"]],
+    ["es", ["búsquela otra vez con una herramienta", "a menos que un resultado de una herramienta diga exactamente eso", "needsCallback: false solo significa", "no repita ni resuma su contenido", "(956) 555-0102", "Sofía contestó 4 llamadas"]],
+  ] as const)("%s carries follow-up, absence, planted-text, phone and Sofía rules", (locale, phrases) => {
+    const p = askSystemPrompt({ ...base, locale });
+    for (const x of phrases) expect(p).toContain(x);
+  });
+
+  it.each([
+    ["en", "Do not comment on the data or the system"],
+    ["es", "No comente los datos ni el sistema"],
+  ] as const)("%s carries the no-remarks-about-the-data rule", (locale, phrase) => {
+    expect(askSystemPrompt({ ...base, locale })).toContain(phrase);
+  });
+
+  it("Spanish gives the Valley words as preferred", () => {
+    const p = askSystemPrompt({ ...base, locale: "es" });
+    for (const w of ["pendientes", "regresar la llamada", "tiene cita el viernes"]) expect(p).toContain(w);
+  });
 });
