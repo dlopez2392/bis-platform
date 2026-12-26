@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures/test";
+import type { Route } from "@playwright/test";
 import { config as loadEnv } from "dotenv";
 import { serviceDb } from "@bis/db";
 import { readClientFixture, recordPage, e2eAuthor } from "./support";
@@ -378,6 +379,20 @@ test("an embedded form lays out from its own document, and nothing in it shifts 
       shifts: (window as unknown as { __shifts: number[] }).__shifts,
     };
   });
+  // Stylesheets by PATH, not by a `**/*.css` glob: a glob is matched against the
+  // whole address, so a sheet served with a query string would slip past it,
+  // nothing would be held or refused, and both steps would pass on a page that
+  // links its layout again. Each step also counts what it caught against the
+  // sheets the frame links (none linked is fine; one linked and none caught is not).
+  const isSheet = (url: URL) => url.pathname.endsWith(".css");
+  let held = 0, refused = 0;
+  const holdSheet = async (route: Route) => {
+    held += 1;
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await route.continue();
+  };
+  const refuseSheet = (route: Route) => { refused += 1; return route.abort(); };
+  const linkedSheets = () => frame.locator('link[rel="stylesheet"]').count();
 
   try {
     // 1. Every stylesheet SLOW, behind a host that keeps drawing: the window in
@@ -386,10 +401,7 @@ test("an embedded form lays out from its own document, and nothing in it shifts 
     // hundredth when it does. The old page scored 0.89 to 0.97 here. FIRST, and
     // on a fresh page, on purpose: a second visit to the same host address does
     // not reproduce it.
-    await page.route("**/*.css", async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
-      await route.continue();
-    });
+    await page.route(isSheet, holdSheet);
     await page.goto(hostUrl);
     await expect(frame.getByRole("button", { name: "Submit" })).toBeVisible({ timeout: 30_000 });
     // The header has to be there, or half of what used to move is not on the page.
@@ -403,6 +415,7 @@ test("an embedded form lays out from its own document, and nothing in it shifts 
     // the web font the sheet names (the fixture's is the serif) swapping in.
     await page.waitForTimeout(1_000);
     const styled = await layout();
+    expect(held, "every sheet the frame links was held back, so step 1 measured the slow case").toBeGreaterThanOrEqual(await linkedSheets());
     expect(Math.max(0, ...styled.shifts), `layout shifts inside the frame: ${styled.shifts.join(", ") || "none"}`)
       .toBeLessThanOrEqual(0.01);
 
@@ -410,11 +423,12 @@ test("an embedded form lays out from its own document, and nothing in it shifts 
     // in the document already, in any browser. MUTATION: link the form's sheet
     // again (import a .css file from page.tsx instead of passing `css` to
     // PublicHtml) and the honeypot row is on screen at x=0 — this FAILS.
-    await page.unroute("**/*.css");
-    await page.route("**/*.css", (route) => route.abort());
+    await page.unroute(isSheet, holdSheet);
+    await page.route(isSheet, refuseSheet);
     await page.goto(hostUrl);
     await expect(frame.getByRole("button", { name: "Submit" })).toBeVisible({ timeout: 30_000 });
     const bare = await layout();
+    expect(refused, "every sheet the frame links was refused, so step 2 measured the bare document").toBeGreaterThanOrEqual(await linkedSheets());
     expect(bare.honeypotRight, "the honeypot row is off-screen with no stylesheet at all").toBeLessThan(0);
     expect(bare.rowDisplay).toBe("flex");
     expect(bare.rowLeft, "the form's own 16px padding").toBe(16);

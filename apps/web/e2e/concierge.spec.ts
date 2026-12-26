@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures/test";
+import type { Route } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { config as loadEnv } from "dotenv";
 import {
@@ -825,6 +826,21 @@ test.describe("embedded on a client's page", () => {
           shifts: (window as unknown as { __shifts: number[] }).__shifts,
         };
       });
+      // Stylesheets by PATH, not by a `**/*.css` glob: a glob is matched against
+      // the whole address, so a sheet served with a query string would slip past
+      // it, nothing would be held or refused, and both steps would pass on a
+      // page that links its layout again. Each step also counts what it caught
+      // against the sheets the frame links (none linked is fine; one linked
+      // and none caught is not).
+      const isSheet = (url: URL) => url.pathname.endsWith(".css");
+      let held = 0, refused = 0;
+      const holdSheet = async (route: Route) => {
+        held += 1;
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        await route.continue();
+      };
+      const refuseSheet = (route: Route) => { refused += 1; return route.abort(); };
+      const linkedSheets = () => frame.locator('link[rel="stylesheet"]').count();
       // Hydrated, in the shape this mode ends in: a framed page has grown its
       // ×, a bare one has no header row.
       const settled = async () => {
@@ -846,10 +862,7 @@ test.describe("embedded on a client's page", () => {
         // it. MUTATION: for the bare page, hand `useSyncExternalStore` the
         // plain `getServerFramed` again (concierge-chat.tsx) and the header
         // row is drawn, then removed: 0.05 — the bare case FAILS.
-        await page.route("**/*.css", async (route) => {
-          await new Promise((resolve) => setTimeout(resolve, 1_500));
-          await route.continue();
-        });
+        await page.route(isSheet, holdSheet);
         await page.goto(hostUrl);
         await settled();
         // Every sheet the document still links has landed (true at once for a
@@ -861,6 +874,7 @@ test.describe("embedded on a client's page", () => {
         // and the web font the sheet names (the fixture's is the serif) swapping in.
         await page.waitForTimeout(1_000);
         const styled = await layout();
+        expect(held, "every sheet the frame links was held back, so step 1 measured the slow case").toBeGreaterThanOrEqual(await linkedSheets());
         expect(Math.max(0, ...styled.shifts), `layout shifts inside the frame: ${styled.shifts.join(", ") || "none"}`)
           .toBeLessThanOrEqual(0.01);
 
@@ -869,11 +883,12 @@ test.describe("embedded on a client's page", () => {
         // chat's sheet again (import a .css file from page.tsx instead of
         // passing `css` to PublicHtml) and the honeypot input is on screen at
         // x=0 under a numbered list — this FAILS, and so does step 1 (0.907).
-        await page.unroute("**/*.css");
-        await page.route("**/*.css", (route) => route.abort());
+        await page.unroute(isSheet, holdSheet);
+        await page.route(isSheet, refuseSheet);
         await page.goto(hostUrl);
         await settled();
         const unstyled = await layout();
+        expect(refused, "every sheet the frame links was refused, so step 2 measured the bare document").toBeGreaterThanOrEqual(await linkedSheets());
         expect(unstyled.honeypotRight, "the honeypot input is off-screen with no stylesheet at all").toBeLessThan(0);
         expect(unstyled.logDisplay).toBe("flex");
         expect([unstyled.panelLeft, unstyled.panelTop], "the page's own 16px padding").toEqual([16, 16]);
