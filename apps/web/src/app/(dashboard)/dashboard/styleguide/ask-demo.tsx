@@ -1,12 +1,13 @@
 "use client";
 
-import { AskComposer, AskConversation } from "@/components/ask/ask-conversation";
+import { ASK_LABEL, AskComposer, AskConversation, AskTrigger } from "@/components/ask/ask-conversation";
 import type { AskTurn } from "@/components/ask/ask-model";
 import { makeTr, type Tr } from "@/lib/record/copy";
 import { pseudoLocale } from "@/lib/i18n/pseudo-locale";
 
 /**
- * The Ask panel (Ask panel PR 2) in its five states, in English, Spanish and the QA pseudo-locale (+35% length).
+ * The Ask panel (Ask panel PR 2) in its states (plus, fix round 1, "not available", the too-long composer and the
+ * topbar trigger with its hint), in English, Spanish and the QA pseudo-locale (+35% length).
  * Each state sits in a Sheet-styled frame, not an open Sheet (an open one would cover this page; record-demo.tsx's
  * drawer does the same). The real AskConversation and AskComposer draw them; the handlers do nothing. The answer
  * text is a specimen of what the server sends (plain text, line breaks kept), never something the panel writes.
@@ -21,7 +22,9 @@ const COLUMNS = [
   { key: "es", locale: "es" as const, pseudo: false },
   { key: "pseudo", locale: "en" as const, pseudo: true },
 ];
-const STATES = ["empty", "waiting", "answer", "refused", "failed"] as const;
+const STATES = ["empty", "waiting", "answer", "refused", "failed", "unavailable", "tooLong"] as const;
+/** A question over the 2,000-character limit, for the composer's refusal in words. */
+const TOO_LONG = "x".repeat(2001);
 const noop = () => {};
 
 function turnsFor(state: (typeof STATES)[number], tr: Tr, answer: string): AskTurn[] {
@@ -37,7 +40,9 @@ function turnsFor(state: (typeof STATES)[number], tr: Tr, answer: string): AskTu
       ],
     }];
     case "refused": return [{ id: "1", question, status: "refused", text: tr.text("ask.refused.allowance") }];
-    case "failed": return [{ id: "1", question, status: "failed", text: null }];
+    case "failed": return [{ id: "1", question, status: "failed", text: null, network: false }];
+    case "unavailable": return [{ id: "1", question, status: "unavailable" }];
+    case "tooLong": return [];
   }
 }
 
@@ -49,18 +54,28 @@ export function AskDemo() {
         const answer = pseudo ? pseudoLocale(ANSWER.en) : ANSWER[locale];
         return (
           <div key={key} data-sg-ask-column={key} lang={locale} className="flex min-w-0 flex-col gap-4">
-            <p className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--text-3)]">{key}</p>
+            <p className={ASK_LABEL}>{key}</p>
+            {/* The topbar's trigger with its word and its shortcut hint (in the topbar: from xl; icon only at lg). */}
+            <div data-sg-ask-trigger className="flex items-center gap-2">
+              <AskTrigger tr={tr} isMac={false} responsive={false} />
+              <AskTrigger tr={tr} isMac responsive={false} />
+            </div>
             {STATES.map((state) => {
               const turns = turnsFor(state, tr, answer);
               return (
                 <div key={state} data-sg-ask={state} className="flex w-full max-w-md flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--line-strong)] glass-overlay">
-                  <p className="border-b border-[var(--line)] p-4 font-semibold text-foreground">{tr.text("ask.panel.title")}</p>
-                  <div className="p-4">
-                    <AskConversation turns={turns} tr={tr} customerInView={false} busy={state === "waiting"} onSend={noop} onRetry={noop} />
+                  <div className="flex flex-col gap-1.5 border-b border-[var(--line)] p-4">
+                    <p className="font-semibold text-foreground">{tr.text("ask.panel.title")}</p>
+                    <p className={ASK_LABEL}>{tr.text("ask.panel.generated")}</p>
                   </div>
-                  {state === "empty" || state === "answer" ? (
+                  {state === "tooLong" ? null : (
+                    <div className="p-4">
+                      <AskConversation turns={turns} tr={tr} customerInView={false} busy={state === "waiting"} onSend={noop} onRetry={noop} />
+                    </div>
+                  )}
+                  {state === "empty" || state === "answer" || state === "tooLong" ? (
                     <AskComposer
-                      tr={tr} value="" onChange={noop} onSubmit={noop} busy={false} blocked={false}
+                      tr={tr} value={state === "tooLong" ? TOO_LONG : ""} onChange={noop} onSubmit={noop} busy={false} blocked={false}
                       canStartOver={turns.length > 0} onStartOver={noop}
                     />
                   ) : null}
