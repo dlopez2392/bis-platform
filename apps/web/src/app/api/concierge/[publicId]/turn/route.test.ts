@@ -340,6 +340,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -1961,6 +1962,8 @@ describe("POST /api/concierge/[publicId]/turn — today's status and the closed 
   it("an unstamped later turn reads the closed days live, the same way turn 1 does", async () => {
     dbFns.getConciergeConversation.mockResolvedValue({ ...CONVERSATION, knowledge_version: null });
     dbFns.listClosedDaysFrom.mockResolvedValue([{ id: "cd1", account_id: "a1", starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", created_by: "owner_1", created_at: "2026-10-01T00:00:00Z" }]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z")); // before the Dec 24-25 closure, so it is still ahead whatever today is
     await laterTurn();
     expect(dbFns.listClosedDaysFrom).toHaveBeenCalledWith(expect.anything(), "a1", expect.any(String));
     expect(sentToModel().messages[0]!.content).toContain("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");

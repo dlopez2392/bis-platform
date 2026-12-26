@@ -1193,8 +1193,12 @@ describe("POST /api/voice/incoming — today's status and the closed days (S-47d
     expect(acceptedInstructions()).not.toContain("TODAY:");
   });
 
+  afterEach(() => { vi.useRealTimers(); });
+
   it("the closed days reach the SAME payload the call is stamped with, as the literal line she reads", async () => {
     listClosedDaysFromMock.mockResolvedValue([XMAS_ROW]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z")); // before the Dec 24-25 closure, so the closed day is still ahead whatever today is
     unwrapMock.mockResolvedValue(callIncomingEvent());
     await POST(req());
     const [, , payload] = ensureKnowledgeSnapshotMock.mock.calls[0]! as [unknown, string, { closed_days: { line: string }[] }];

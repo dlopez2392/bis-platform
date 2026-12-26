@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Bare factory: every @bis/db value save.ts calls is listed, so an unlisted call throws instead of passing.
 const db = vi.hoisted(() => ({
@@ -21,6 +21,8 @@ const STORED_SERVICES = [{
   amount_cents: 9900, amount_max_cents: null, unit_en: null, unit_es: null,
   sentence_en: "The price for Inspection is $99.", sentence_es: "El precio de Inspección es $99.",
 }];
+
+afterEach(() => { vi.useRealTimers(); });
 
 beforeEach(() => {
   for (const f of Object.values(db)) f.mockReset();
@@ -213,6 +215,8 @@ describe("saveKnowledgeParts (spec 4.1, 5.7; SD10)", () => {
 
     it("the closed days read reaches the payload, each by the line she reads (mutation: omit closedDays from buildKnowledgePayload -> FAILS)", async () => {
       db.listClosedDaysFrom.mockResolvedValue([XMAS]);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z")); // before the Dec 24-25 closure, so the closed day is still ahead whatever today is
       expect(await saveKnowledgeParts(CLIENT, "acc", "user_1", { facts: "x" })).toEqual({ ok: true, version: 5 });
       expect(sent().payload.closed_days).toEqual([
         { starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", line: "- Thursday, December 24 to Friday, December 25, 2026 (holiday)" },
