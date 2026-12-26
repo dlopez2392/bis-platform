@@ -120,6 +120,10 @@ export function groupSlots(slots: string[], timeZone: string): { part: PartOfDay
 
 type Fetched = { key: string; slots: string[] | null; error: string | null };
 
+/** What the timezone line holds before the visitor's zone is known: one
+ *  NON-BREAKING space, so the line keeps its height. See the label below. */
+export const TZ_PLACEHOLDER = "\u00a0";
+
 /**
  * S-47d (task 13, spec section 5.3): which empty-state title to show under
  * the week strip -- the account's own "Closed this day." when the selected
@@ -267,9 +271,18 @@ export function SlotPicker({
 
       {/* Both this label and the slot times below stay a placeholder until
           `bookerTimezone` resolves client-side (I6); a non-breaking space
-          keeps the label's line height stable for that one frame. */}
+          keeps the label's line there until it does.
+
+          Written as an ESCAPE on purpose. It was a literal character, and at
+          some point it became an ordinary space, which nothing shows in a
+          diff. An ordinary space collapses, so the server sent an EMPTY
+          paragraph: no line, and its 12px margin folded into the week strip's
+          own. When the zone arrived the paragraph took its 18px line and its
+          margin back, and everything under it moved down 30px, a second after
+          the page appeared (0.017 to 0.031 on the layout-shift metric, in
+          every browser). `TZ_PLACEHOLDER` is pinned in booking-page.test.ts. */}
       <p className="bis-booking-tzlabel">
-        {bookerTimezone ? strings.timezoneLabel.replace("{zone}", bookerTimezone) : " "}
+        {bookerTimezone ? strings.timezoneLabel.replace("{zone}", bookerTimezone) : TZ_PLACEHOLDER}
       </p>
 
       {!selectedSlot ? (
