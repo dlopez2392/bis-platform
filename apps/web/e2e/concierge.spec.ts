@@ -746,6 +746,156 @@ test.describe("embedded on a client's page", () => {
     await expect(elsewhere.locator(".bis-msg-visitor")).toHaveCount(0);
   });
 
+  /**
+   * The chat's whole layout lived in a linked stylesheet (`concierge.css`).
+   * Until it landed the frame held a numbered list, an inline composer and a
+   * VISIBLE honeypot input; when it landed everything moved. Chrome holds its
+   * first paint for a linked sheet, but a frame's first LAYOUT is not held in
+   * every build: behind a host page that is already producing frames, the
+   * headless shell lays the frame out unstyled first, and the layout-shift
+   * metric counts the change. Measured on this page before the sheet moved
+   * into the document (`c/[publicId]/concierge-css.ts`): 0.907 inside the
+   * frame. forms.spec.ts tells the same story for the lead form, which sits
+   * on the same marketing page, and this is hosted the way that test hosts
+   * it: a page that was NAVIGATED to (a `setContent` host does not reproduce
+   * it), answered here on the app's own origin, that keeps producing frames.
+   *
+   * Both ways the chat is framed, because they draw different rows:
+   * - `bare`, the BIS website's own panel (`?chrome=bare`). It has no header
+   *   row, and must not have had one in the first HTML either: the server
+   *   used to draw the brand row and React took it away at hydration, which
+   *   moved the label and the log 40px (0.05 in the frame) with every sheet
+   *   already in place.
+   * - `framed`, a client's site through embed.js. It keeps the header, where
+   *   the chat's own rule has to beat the brand header's (`.bis-brand` brings
+   *   16px of padding and a measure for pages it heads; inside this row both
+   *   are zeroed, by a two-class selector against the brand sheet's one).
+   *
+   * Reads only: the fixture's widget from `beforeAll`, nothing written.
+   */
+  for (const mode of ["bare", "framed"] as const) {
+    test(`the ${mode} chat lays out from its own document, and nothing in it shifts while stylesheets load`, async ({ page }) => {
+      test.skip(!widget, skipReason);
+      const strings = conciergeStrings("en");
+      const FRAME_WIDTH = 360, FRAME_HEIGHT = 560;
+      const hostUrl = `${BASE}/__e2e-chat-embed-host-${mode}`;
+      const src = `${BASE}/c/${widget!.publicId}?${mode === "bare" ? "chrome=bare&" : ""}page=${encodeURIComponent(hostUrl)}`;
+      await page.route(hostUrl, (route) => route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><body style="margin:0">
+          <div id="tick" style="height:20px"></div>
+          <iframe id="f" src="${src}" style="width:${FRAME_WIDTH}px;height:${FRAME_HEIGHT}px;border:0"></iframe>
+          <script>let n = 0; (function loop() {
+            document.getElementById("tick").style.width = (n++ % 50) + "px"; requestAnimationFrame(loop);
+          })();</script>
+        </body>`,
+      }));
+      // The fixture account has a LOGO, and the header row grows from 32px to
+      // the logo's 40px when the image lands, whenever that is. That is a
+      // different shift from the one this pins, on the network's timing, so
+      // the logo is refused in both steps (forms.spec.ts does the same).
+      await page.route((url) => url.pathname.includes("/storage/v1/object/"), (route) => route.abort());
+      // Runs in the frame too: every layout shift the chat's own document reports.
+      await page.addInitScript(() => {
+        const shifts: number[] = [];
+        (window as unknown as { __shifts: number[] }).__shifts = shifts;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) shifts.push((entry as unknown as { value: number }).value);
+        }).observe({ type: "layout-shift", buffered: true });
+      });
+
+      const frame = page.frameLocator("#f");
+      // Nothing here depends on which font arrived: every number is padding,
+      // a fixed line height or a min-height from the chat's own sheet.
+      const layout = () => frame.locator("html").evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const panel = box(".bis-concierge-panel"), input = box("#bis-concierge-input");
+        const send = box(".bis-concierge-composer button");
+        const header = document.querySelector(".bis-concierge-header");
+        const brand = document.querySelector(".bis-concierge-header .bis-brand");
+        return {
+          honeypotRight: Math.round(box(".bis-hp").right),
+          panelLeft: Math.round(panel.left), panelTop: Math.round(panel.top), panelWidth: Math.round(panel.width),
+          logTop: Math.round(box(".bis-concierge-log").top),
+          logDisplay: getComputedStyle(document.querySelector(".bis-concierge-log")!).display,
+          sendBesideInput: send.left >= input.right && send.top < input.bottom,
+          footerBottom: Math.round(box(".bis-concierge-footer").bottom),
+          headerHeight: header ? Math.round(header.getBoundingClientRect().height) : null,
+          brandPadding: brand ? getComputedStyle(brand).padding : null,
+          shifts: (window as unknown as { __shifts: number[] }).__shifts,
+        };
+      });
+      // Hydrated, in the shape this mode ends in: a framed page has grown its
+      // ×, a bare one has no header row.
+      const settled = async () => {
+        await expect(frame.getByRole("button", { name: strings.send })).toBeVisible({ timeout: 30_000 });
+        if (mode === "framed") {
+          await expect(frame.getByRole("button", { name: strings.close })).toBeVisible();
+          await expect(frame.locator(".bis-concierge-header .bis-brand")).toBeVisible();
+        } else {
+          await expect(frame.locator(".bis-concierge-header")).toHaveCount(0);
+        }
+      };
+
+      try {
+        // 1. Every stylesheet SLOW, behind a host that keeps drawing: the
+        // window in which the frame used to be laid out unstyled. Whatever is
+        // still linked (the font sheet) may arrive late; nothing may move by
+        // more than a hundredth when it does. FIRST, and on a fresh page, on
+        // purpose: a second visit to the same host address does not reproduce
+        // it. MUTATION: for the bare page, hand `useSyncExternalStore` the
+        // plain `getServerFramed` again (concierge-chat.tsx) and the header
+        // row is drawn, then removed: 0.05 — the bare case FAILS.
+        await page.route("**/*.css", async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, 1_500));
+          await route.continue();
+        });
+        await page.goto(hostUrl);
+        await settled();
+        // Every sheet the document still links has landed (true at once for a
+        // page that links none) ...
+        await expect.poll(() => frame.locator("html").evaluate(() =>
+          [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].every((link) => link.sheet !== null),
+        ), { message: "the delayed stylesheets never finished loading", timeout: 15_000 }).toBe(true);
+        // ... and the frame has had the frames it needs to react: the restyle,
+        // and the web font the sheet names (the fixture's is the serif) swapping in.
+        await page.waitForTimeout(1_000);
+        const styled = await layout();
+        expect(Math.max(0, ...styled.shifts), `layout shifts inside the frame: ${styled.shifts.join(", ") || "none"}`)
+          .toBeLessThanOrEqual(0.01);
+
+        // 2. Every stylesheet request REFUSED: whatever lays the chat out has
+        // to be in the document already, in any browser. MUTATION: link the
+        // chat's sheet again (import a .css file from page.tsx instead of
+        // passing `css` to PublicHtml) and the honeypot input is on screen at
+        // x=0 under a numbered list — this FAILS, and so does step 1 (0.907).
+        await page.unroute("**/*.css");
+        await page.route("**/*.css", (route) => route.abort());
+        await page.goto(hostUrl);
+        await settled();
+        const unstyled = await layout();
+        expect(unstyled.honeypotRight, "the honeypot input is off-screen with no stylesheet at all").toBeLessThan(0);
+        expect(unstyled.logDisplay).toBe("flex");
+        expect([unstyled.panelLeft, unstyled.panelTop], "the page's own 16px padding").toEqual([16, 16]);
+        expect(unstyled.panelWidth).toBe(FRAME_WIDTH - 32);
+        expect(unstyled.sendBesideInput, "the composer is one row: the field, then Send").toBe(true);
+        expect(unstyled.footerBottom, "the page fills the frame, with the footer at its foot").toBe(FRAME_HEIGHT - 16);
+        if (mode === "framed") {
+          // The chat's rule beat the brand header's own: no padding stacked
+          // inside the row, and the row is its 32px, not the brand's 42px.
+          expect(unstyled.brandPadding).toBe("0px");
+          expect(unstyled.headerHeight).toBe(32);
+        } else {
+          expect(unstyled.headerHeight, "a bare frame has no header row").toBeNull();
+        }
+        // And the sheets that did arrive in step 1 changed nothing about where the chat sits.
+        expect({ ...unstyled, shifts: [] }).toEqual({ ...styled, shifts: [] });
+      } finally {
+        await page.unrouteAll({ behavior: "ignoreErrors" });
+      }
+    });
+  }
+
   // Whole-branch review, I1: on a 360x640 phone the sheet's composer puts
   // Send roughly under the launcher's own fixed position, and the
   // launcher's click handler reads the panel's own `display` to decide
