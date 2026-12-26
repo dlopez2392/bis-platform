@@ -8,6 +8,7 @@ import { conciergeStrings } from "@/lib/concierge/strings";
 import { publicTabTitle } from "@/lib/forms/public-strings";
 import { publicFormTheme } from "@/lib/branding/public-form-theme";
 import { loadProfileSafe, profileLangDefault, loadProfileBranding, UNBRANDED } from "./data";
+import { CONCIERGE_CSS } from "./concierge-css";
 
 const FAVICON: Pick<Metadata, "icons"> = { icons: { icon: "/favicon.ico" } };
 
@@ -39,7 +40,9 @@ export default async function ConciergeSegmentLayout({
   const theme = branding ? publicFormTheme(branding, false, null) : null;
 
   return (
-    <PublicHtml lang={lang}>
+    // `css`: the chat's layout travels in the document rather than in a linked
+    // stylesheet, so a frame is never laid out without it (`concierge-css.ts`).
+    <PublicHtml lang={lang} css={CONCIERGE_CSS}>
       <PublicLocaleProvider lang={lang}>
         {showNotFoundBrand && branding && theme ? (
           <div style={theme.style} {...(theme.themed ? { "data-tenant-theme": "" } : {})}>

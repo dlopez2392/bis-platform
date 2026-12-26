@@ -11,7 +11,6 @@ import { t } from "@/lib/i18n/t";
 import { m } from "@/lib/messages";
 import { ConciergeChat } from "./concierge-chat";
 import { loadProfile, loadProfileSafe, loadProfileBranding, UNBRANDED } from "./data";
-import "./concierge.css";
 
 export const dynamic = "force-dynamic";
 
