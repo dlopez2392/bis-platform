@@ -80,6 +80,7 @@ import { GoogleCardStates, GOOGLE_CARD_SECTION } from "./google-card-states";
 import { CheckinCountsStates, CHECKIN_COUNTS_SECTION } from "./checkin-counts-states";
 import { AgendaDemo } from "./agenda-demo";
 import { JobDemo } from "./job-demo";
+import { AskDemo } from "./ask-demo";
 import { ClientAccessSkeleton } from "@/app/(dashboard)/dashboard/accounts/[accountId]/settings/client-access-panel";
 import { LinkSiteSkeleton } from "@/app/(dashboard)/dashboard/accounts/[accountId]/settings/link-site-card";
 import {
@@ -1027,6 +1028,12 @@ export default async function StyleguidePage({
             phone owner's offer) and the job drawer, which carries no primary (DESIGN.md rule 8, 2026-10-30). */}
         <Section title={t(m, "calendar.job.titleAdd", "en")} file="accounts/[accountId]/calendar/job-{sheet,drawer}.tsx">
           <JobDemo />
+        </Section>
+
+        {/* Ask panel PR 2: the panel's states (empty, waiting, answer with its link buttons, refused, failed) in a
+            Sheet-styled frame, English, Spanish and the pseudo-locale. Send is its one primary (rule 8). */}
+        <Section title={t(m, "ask.panel.title", "en")} file="components/ask/ask-{panel,conversation}.tsx">
+          <AskDemo />
         </Section>
 
         <Section title="Settings cards that stream (loading)" file="accounts/[accountId]/settings/page.tsx">
