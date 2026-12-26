@@ -1194,15 +1194,23 @@ describe("POST /api/voice/incoming — today's status and the closed days (S-47d
   });
 
   it("the closed days reach the SAME payload the call is stamped with, as the literal line she reads", async () => {
-    listClosedDaysFromMock.mockResolvedValue([XMAS_ROW]);
-    unwrapMock.mockResolvedValue(callIncomingEvent());
-    await POST(req());
-    const [, , payload] = ensureKnowledgeSnapshotMock.mock.calls[0]! as [unknown, string, { closed_days: { line: string }[] }];
-    expect(payload.closed_days[0]!.line).toBe("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
-    expect(acceptedInstructions()).toContain(
-      "CLOSED DAYS (the business is closed all day on these dates, and no time on them can be booked):",
-    );
-    expect(acceptedInstructions()).toContain("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
+    // The fixture is a calendar date, and the code under test stops listing a closed day once it has passed,
+    // so this test owns the clock. On the real one it passed until 25 December 2026 and failed from the 26th.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z"));
+    try {
+      listClosedDaysFromMock.mockResolvedValue([XMAS_ROW]);
+      unwrapMock.mockResolvedValue(callIncomingEvent());
+      await POST(req());
+      const [, , payload] = ensureKnowledgeSnapshotMock.mock.calls[0]! as [unknown, string, { closed_days: { line: string }[] }];
+      expect(payload.closed_days[0]!.line).toBe("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
+      expect(acceptedInstructions()).toContain(
+        "CLOSED DAYS (the business is closed all day on these dates, and no time on them can be booked):",
+      );
+      expect(acceptedInstructions()).toContain("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("every new read is for the route's own resolved account, never a hardcoded or different one", async () => {

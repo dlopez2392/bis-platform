@@ -1959,11 +1959,19 @@ describe("POST /api/concierge/[publicId]/turn — today's status and the closed 
   });
 
   it("an unstamped later turn reads the closed days live, the same way turn 1 does", async () => {
-    dbFns.getConciergeConversation.mockResolvedValue({ ...CONVERSATION, knowledge_version: null });
-    dbFns.listClosedDaysFrom.mockResolvedValue([{ id: "cd1", account_id: "a1", starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", created_by: "owner_1", created_at: "2026-10-01T00:00:00Z" }]);
-    await laterTurn();
-    expect(dbFns.listClosedDaysFrom).toHaveBeenCalledWith(expect.anything(), "a1", expect.any(String));
-    expect(sentToModel().messages[0]!.content).toContain("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
+    // The fixture is a calendar date, and the code under test stops listing a closed day once it has passed,
+    // so this test owns the clock. On the real one it passed until 25 December 2026 and failed from the 26th.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z"));
+    try {
+      dbFns.getConciergeConversation.mockResolvedValue({ ...CONVERSATION, knowledge_version: null });
+      dbFns.listClosedDaysFrom.mockResolvedValue([{ id: "cd1", account_id: "a1", starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", created_by: "owner_1", created_at: "2026-10-01T00:00:00Z" }]);
+      await laterTurn();
+      expect(dbFns.listClosedDaysFrom).toHaveBeenCalledWith(expect.anything(), "a1", expect.any(String));
+      expect(sentToModel().messages[0]!.content).toContain("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a storm status still sends exactly the capture_lead tool, unchanged in every state (D10)", async () => {

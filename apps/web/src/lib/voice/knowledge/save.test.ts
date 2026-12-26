@@ -212,11 +212,19 @@ describe("saveKnowledgeParts (spec 4.1, 5.7; SD10)", () => {
       reason: "holiday" as const, created_by: "owner_1", created_at: "2026-10-01T00:00:00Z" };
 
     it("the closed days read reaches the payload, each by the line she reads (mutation: omit closedDays from buildKnowledgePayload -> FAILS)", async () => {
-      db.listClosedDaysFrom.mockResolvedValue([XMAS]);
-      expect(await saveKnowledgeParts(CLIENT, "acc", "user_1", { facts: "x" })).toEqual({ ok: true, version: 5 });
-      expect(sent().payload.closed_days).toEqual([
-        { starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", line: "- Thursday, December 24 to Friday, December 25, 2026 (holiday)" },
-      ]);
+      // The fixture is a calendar date, and the code under test stops listing a closed day once it has passed,
+      // so this test owns the clock. On the real one it passed until 25 December 2026 and failed from the 26th.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z"));
+      try {
+        db.listClosedDaysFrom.mockResolvedValue([XMAS]);
+        expect(await saveKnowledgeParts(CLIENT, "acc", "user_1", { facts: "x" })).toEqual({ ok: true, version: 5 });
+        expect(sent().payload.closed_days).toEqual([
+          { starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", line: "- Thursday, December 24 to Friday, December 25, 2026 (holiday)" },
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("a failed closed-days read FAILS the save — it never records a payload with none planned that the next call would contradict (mutation: ignore the throw -> FAILS)", async () => {
