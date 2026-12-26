@@ -11,6 +11,7 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { Topbar } from "@/components/topbar";
 import { ShellDataProvider } from "@/components/shell-data";
 import { CommandPalette } from "@/components/command-palette";
+import { AskPanel } from "@/components/ask/ask-panel";
 import { Ground } from "@/components/ground";
 import { ensureAccountRole, readStoredRole } from "@/lib/team/ensure-role";
 import { requestLocale } from "@/lib/i18n/request-locale";
@@ -265,7 +266,15 @@ export default async function DashboardLayout({
                 account id down and does not try — CommandPalette derives the
                 current account from the pathname, the same way ShellDataProvider
                 above it already does. */}
-            <Topbar isAgency={isAgency} palette={<CommandPalette isAgency={isAgency} isOwner={isOwner} isTechnician={isTechnician} />} />
+            {/* The Ask panel mounts once too, beside the palette, so its conversation survives moving between
+                pages; it reads the account from the pathname and renders nothing off an account. Offered only to
+                who sees the whole business (isTechnician is !seesWholeAccount, so an unsettled role is out too);
+                the ask route refuses anyone else regardless. */}
+            <Topbar
+              isAgency={isAgency}
+              palette={<CommandPalette isAgency={isAgency} isOwner={isOwner} isTechnician={isTechnician} />}
+              ask={isTechnician ? null : <AskPanel />}
+            />
             <main className="min-w-0 flex-1">{children}</main>
           </div>
         </div>

@@ -231,6 +231,31 @@ describe("dashboard/layout — computes isOwner via ensureAccountRole and thread
   });
 });
 
+// Ask panel PR 2: the panel is offered to whoever sees the whole business (seesWholeAccount: the agency, an Owner,
+// Staff), never to a Technician or a client whose role is unsettled. The route refuses them too; the button must not
+// be offered. Mounted once, as Topbar's `ask` element, the way the palette is.
+describe("dashboard/layout — the Ask panel is offered only to who sees the whole business", () => {
+  it("hands Topbar an AskPanel for an Owner, Staff and the agency, and nothing for a Technician or an unsettled role (mutation: pass it unconditionally -> the Technician case FAILS)", async () => {
+    const { AskPanel } = await import("@/components/ask/ask-panel");
+    const askOf = async (role: "owner" | "staff" | "technician" | null) => {
+      roleFixture.value = role;
+      const tree = await DashboardLayout({ children: "page" });
+      const topbar = (find(tree, Topbar) as { props: { ask?: { type: unknown } | null } }[])[0]!;
+      return topbar.props.ask ? topbar.props.ask.type === AskPanel : null;
+    };
+    authFixture.isAgency = false;
+    stateFixture.value = { status: "ok", id: "acc_1", name: "Rio Roofing — trial", timezone: "America/Chicago", language: null };
+    expect(await askOf("owner")).toBe(true);
+    expect(await askOf("staff")).toBe(true);
+    expect(await askOf("technician")).toBeNull();
+    expect(await askOf(null)).toBeNull();
+    authFixture.isAgency = true;
+    expect(await askOf(null)).toBe(true);
+    authFixture.isAgency = false;
+    roleFixture.value = "staff";
+  });
+});
+
 /**
  * Task 6 fix round 1. Reviewer's finding: AppSidebar and Topbar render in
  * THIS layout, as siblings of `<main>{children}</main>` — the original cut

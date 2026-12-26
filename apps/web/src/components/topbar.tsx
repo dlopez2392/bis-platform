@@ -15,6 +15,7 @@ import { ClerkEnglishIsland } from "@/components/clerk-english-island";
 export function Topbar({
   isAgency,
   palette,
+  ask,
 }: {
   isAgency: boolean;
   /** P6's ⌘K trigger. Taken as an already-RENDERED node rather than imported
@@ -23,6 +24,9 @@ export function Topbar({
    *  RSC boundary; a function prop would not be — that is the exact React
    *  Flight violation that 500'd the whole setup page in P5. */
   palette?: React.ReactNode;
+  /** The Ask panel's trigger and sheet (components/ask/ask-panel.tsx), an already-rendered element for the same
+   *  reason as `palette`. Null for whoever is not offered it; it renders nothing itself off an account. */
+  ask?: React.ReactNode;
 }) {
   return (
     // F-107 r1 review (item 3): tighter gap/padding below `sm` only — the
@@ -71,6 +75,9 @@ export function Topbar({
       {palette ? (
         <div className="mr-auto flex items-center sm:min-w-[128px] sm:w-[300px]">{palette}</div>
       ) : null}
+      {/* Ask panel PR 2: the ghost "Ask" button, first in the right-hand cluster. Icon-only below `sm` (32px, the
+          search icon's size), its word from `sm`, its shortcut hint from `lg`. */}
+      {ask}
       {/* Task 5: DESIGN.md's "AI presence" pattern — in-account only, both
           audiences, renders nothing outside an account or with no enabled
           voice profile. A "use client" child so the pathname-keyed read it
