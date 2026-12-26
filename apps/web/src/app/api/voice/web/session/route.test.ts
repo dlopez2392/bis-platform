@@ -160,6 +160,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -346,21 +347,15 @@ describe("POST /api/voice/web/session — today's status and the closed days (S-
   });
 
   it("the closed days reach the demo's CLOSED DAYS block, read live", async () => {
-    // The fixture is a calendar date, and the code under test stops listing a closed day once it has passed,
-    // so this test owns the clock. On the real one it passed until 25 December 2026 and failed from the 26th.
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z"));
-    try {
-      listClosedDaysFromMock.mockResolvedValue([
-        { id: "cd1", account_id: "acct1", starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", created_by: "owner_1", created_at: "2026-10-01T00:00:00Z" },
-      ]);
-      const res = await POST(req());
-      expect(res.status).toBe(200);
-      expect(listClosedDaysFromMock).toHaveBeenCalledWith(expect.anything(), "acct1", expect.any(String));
-      expect(instructions()).toContain("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
-    } finally {
-      vi.useRealTimers();
-    }
+    vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z")); // before the Dec 24-25 closure, so it is still ahead whatever today is
+    listClosedDaysFromMock.mockResolvedValue([
+      { id: "cd1", account_id: "acct1", starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", created_by: "owner_1", created_at: "2026-10-01T00:00:00Z" },
+    ]);
+    const res = await POST(req());
+    expect(res.status).toBe(200);
+    expect(listClosedDaysFromMock).toHaveBeenCalledWith(expect.anything(), "acct1", expect.any(String));
+    expect(instructions()).toContain("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
   });
 
   it("a status read that throws still mints the session, with no TODAY line", async () => {
