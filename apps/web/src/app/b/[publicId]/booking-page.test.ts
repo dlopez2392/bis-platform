@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { successCopy, calendarLink } from "./booking-page";
-import { partOfDay, groupSlots, emptyDayTitle } from "./slot-picker";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { partOfDay, groupSlots, emptyDayTitle, SlotPicker, TZ_PLACEHOLDER } from "./slot-picker";
 import { bookingStrings } from "@/lib/booking/public-strings";
 
 /**
@@ -99,6 +101,26 @@ describe("groupSlots", () => {
  * move page both render it) and the sheet in `booking-css.ts`; the move
  * page's own markup is scanned too, against the same sheet.
  */
+// What the SERVER sends, before the visitor's zone is known. The zone and the
+// times arrive after hydration, so anything the server leaves out has to push
+// the page around when it lands.
+describe("the slot picker's first render holds its final layout", () => {
+  const firstRender = () => renderToStaticMarkup(createElement(SlotPicker, {
+    locale: "en", strings: bookingStrings("en"), todayKey: "2026-09-08", maxAdvanceDays: 30,
+    bookerTimezone: null, getSlots: async () => ({ slots: [] }),
+    selectedSlot: null, onPick: () => {}, refreshKey: 0,
+  }));
+
+  // The timezone line was an EMPTY paragraph on the server: an ordinary space
+  // collapses, so there was no line and its margin folded into the week
+  // strip's. When the zone arrived, everything under it moved down 30px.
+  // MUTATION: make TZ_PLACEHOLDER an ordinary space — this FAILS.
+  it("the timezone line already holds a line: a non-breaking space, never a collapsible one", () => {
+    expect(TZ_PLACEHOLDER).toBe("\u00a0");
+    expect(firstRender()).toContain(`<p class="bis-booking-tzlabel">\u00a0</p>`);
+  });
+});
+
 describe("booking page styles", () => {
   // DESIGN.md "Shape & motion": radii are 8 (controls), 12 (cards) and 999
   // (pills), nothing else, and tokens only. These pages render outside the

@@ -1,7 +1,7 @@
 import { test, expect, type Page, type BrowserContext } from "./fixtures/test";
 import { config as loadEnv } from "dotenv";
-import { serviceDb, updateCalendarSettings } from "@bis/db";
-import { openFixtureCalendar, paintedContrast, e2eAuthor } from "./support";
+import { serviceDb, updateCalendarSettings, getOrCreateCalendar } from "@bis/db";
+import { openFixtureCalendar, paintedContrast, e2eAuthor, readClientFixture } from "./support";
 
 // Same two paths, same reason, as every other spec that talks to Supabase
 // from the Playwright runner process directly (cleanup below), not through a
@@ -510,5 +510,91 @@ test("a stranger books, the operator sees it, the slot dies and revives", async 
     if (anonContext) await anonContext.close().catch(() => {});
     await purgeBooking(bookerEmail);
     if (accountId) await resetCalendar(accountId);
+  }
+});
+
+test("an embedded booking page holds its layout while the zone and the times arrive", async ({ page, baseURL }) => {
+  // Two things land after the page is on screen, and both used to move it:
+  //
+  // - The visitor's time zone. The line that names it was an EMPTY paragraph
+  //   on the server (an ordinary space where a non-breaking one was meant), so
+  //   when the zone arrived the times moved down 30px: 0.017 to 0.031 on the
+  //   layout-shift metric, inside the frame, a second after first paint.
+  // - The day's times. The skeleton cannot know how many there are, so the
+  //   footer under it jumped: up 48px for an empty day (0.005), out of the
+  //   frame for a full one (0.027). It now stays hidden until the times are in.
+  //
+  // Hosted the way a client's site hosts it, on a page answered here, for both
+  // days: one open around the clock with no notice (as many times as a day
+  // can offer), one closed.
+  //
+  // On the per-run fixture account, never Test Client One: this writes the
+  // calendar's settings, and puts back exactly what it found.
+  const fixture = readClientFixture();
+  test.skip(!fixture, "client fixture file missing — run through the setup project");
+  const ACTOR = "e2e-booking-shift";
+  const db = serviceDb();
+  const calendar = await getOrCreateCalendar(db, fixture!.accountId, ACTOR);
+  const prior = {
+    enabled: calendar.enabled, openHours: calendar.open_hours,
+    slotDurationMinutes: calendar.slot_duration_minutes, bufferMinutes: calendar.buffer_minutes,
+    minNoticeHours: calendar.min_notice_hours,
+  };
+
+  const hostUrl = new URL("/__e2e-booking-host", baseURL).href;
+  await page.route(hostUrl, (route) => route.fulfill({
+    contentType: "text/html",
+    body: `<!doctype html><body style="margin:0">
+      <iframe id="b" src="${new URL(`/b/${calendar.public_id}`, baseURL).href}" style="width:364px;height:560px;border:0"></iframe>
+    </body>`,
+  }));
+  // The fixture account has a logo, and when it lands is the network's
+  // business: a late one can rewrap the name beside it. That is the logo's
+  // own gap (`components/public-brand-css.ts`), not what this test pins, so
+  // the image is refused and the brand row is the same on every run.
+  await page.route((url) => url.pathname.includes("/storage/v1/object/"), (route) => route.abort());
+  // Runs in the frame too: every layout shift the booking page's own document reports.
+  await page.addInitScript(() => {
+    const shifts: number[] = [];
+    (window as unknown as { __shifts: number[] }).__shifts = shifts;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) shifts.push((entry as unknown as { value: number }).value);
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+  const frame = page.frameLocator("#b");
+
+  /** Loads the host fresh, waits for the zone and the times, and returns what moved. */
+  const settle = async () => {
+    await page.goto("about:blank");
+    await page.goto(hostUrl);
+    await expect(frame.locator(".bis-booking-tzlabel")).toContainText("Times shown in", { timeout: 30_000 });
+    await expect(frame.locator(".bis-booking-skeletons")).toHaveCount(0, { timeout: 15_000 });
+    // Hidden only while the times load: it has to come back.
+    await expect(frame.getByText("Powered by BIS")).toBeVisible();
+    // The web font the fixture's theme names may still be swapping in.
+    await page.waitForTimeout(1_000);
+    const shifts = await frame.locator("html").evaluate(() => (window as unknown as { __shifts: number[] }).__shifts);
+    return { max: Math.max(0, ...shifts), seen: shifts.join(", ") || "none" };
+  };
+
+  try {
+    const allDay: [string, string][] = [["00:00", "23:59"]];
+    await updateCalendarSettings(db, fixture!.accountId, {
+      enabled: true, slotDurationMinutes: 30, bufferMinutes: 0, minNoticeHours: 0,
+      openHours: { mon: allDay, tue: allDay, wed: allDay, thu: allDay, fri: allDay, sat: allDay, sun: allDay },
+    }, ACTOR);
+    const full = await settle();
+    // Not asserted: HOW MANY times today still has (minutes before midnight
+    // there are none, and the empty state is as good a subject).
+    expect(full.max, `an open day; layout shifts inside the frame: ${full.seen}`).toBeLessThanOrEqual(0.01);
+
+    await updateCalendarSettings(db, fixture!.accountId, { openHours: {} }, ACTOR);
+    const closed = await settle();
+    await expect(frame.locator(".bis-booking-empty")).toBeVisible();
+    expect(closed.max, `a closed day; layout shifts inside the frame: ${closed.seen}`).toBeLessThanOrEqual(0.01);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await updateCalendarSettings(db, fixture!.accountId, prior, ACTOR)
+      .catch((e) => console.error(`booking shift e2e: calendar restore failed: ${String(e)}`));
   }
 });

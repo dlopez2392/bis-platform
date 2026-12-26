@@ -270,6 +270,13 @@ export const BOOKING_CSS = `
    browser-default blue underlined link — the loudest thing on a page that is
    meant to wear the client's brand, not ours. */
 .bis-booking-poweredby { margin: 20px 0 0; text-align: center; font-size: 12px; color: var(--muted-foreground, #71717a); }
+/* The footer waits for the times. The skeleton cannot know how many times a
+   day has, so whatever sits under it moves when they arrive: up 48px for an
+   empty day, down by a screenful for a full one, and the footer is the only
+   thing there. Hidden (its space kept, so nothing else moves) while the
+   skeleton is up, it appears once, where it belongs, instead of being seen to
+   jump. On the first load and on every change of day alike. */
+.bis-booking:has(.bis-booking-skeletons) .bis-booking-poweredby { visibility: hidden; }
 .bis-booking-poweredby a { color: inherit; text-decoration: none; }
 .bis-booking-poweredby a:hover { color: var(--foreground, #18181b); text-decoration: underline; text-underline-offset: 3px; }
 
