@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { claimAskTurn, getContact, serviceDb, type SupabaseClient } from "@bis/db";
 import { apiAccountAccessWithRole } from "@/lib/auth";
+import { seesWholeAccount } from "@/lib/auth-role";
 import { noteOpenedApi } from "@/lib/access-log/note";
 import { dbForRequest } from "@/lib/db";
 import { renderZone } from "@/lib/zone";
@@ -32,7 +33,8 @@ const answer = (body: AskResponse, status = 200) => NextResponse.json(body, { st
 /**
  * One Ask turn (Ask panel PR 1; spec "One turn"). In THIS order, and nothing spends a turn before the claim:
  *   1. a real account id and apiAccountAccessWithRole (the agency needs a live visit), else a bodiless 404;
- *   2. a Technician gets the same 404 (their RLS-scoped counts are not the business's), and no claim;
+ *   2. anyone who does not see the whole business (a Technician, or a client whose role is unsettled) gets the
+ *      same 404 (their RLS-scoped counts are not the business's), and no claim;
  *   3. the body, checked by parseAskBody, else a bodiless 400;
  *   then the person's own client, the account row and the person's language (reads only: a refusal below is
  *   worded in that language), and only then
@@ -50,7 +52,9 @@ export async function POST(req: Request, { params }: Params): Promise<NextRespon
   if (!isUuid(accountId)) return bare(404);
   const access = await apiAccountAccessWithRole(accountId);
   if (!access) return bare(404);
-  if (access.role === "technician") return bare(404);
+  // Only who sees the whole business may ask: a Technician, and a client whose role could not be settled (null, a
+  // transient read failure in ensureAccountRole), get the same 404. RLS would scope their counts to assigned customers.
+  if (!seesWholeAccount(access)) return bare(404);
 
   let raw: unknown;
   try {
@@ -102,6 +106,8 @@ export async function POST(req: Request, { params }: Params): Promise<NextRespon
   // The page's customer, only when the person can read it on their own client; anything else is dropped, never trusted.
   let pageContact: { id: string; name: string | null } | null = null;
   if (request.contactId) {
+    // No open is logged here: only the customer's NAME reaches the prompt, which is list-level (what the search route
+    // returns); the record's details are read only through customer_details, which asks the log first.
     try {
       const k = await getContact(db, accountId, request.contactId);
       if (k) {

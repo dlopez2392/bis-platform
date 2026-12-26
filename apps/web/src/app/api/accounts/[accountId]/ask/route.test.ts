@@ -68,7 +68,7 @@ vi.mock("@/lib/access-log/note", () => ({ noteOpenedApi: (...a: unknown[]) => no
 vi.mock("@/lib/preferences/person-prefs", () => ({ getPersonPrefs: async () => ({ language: s.prefsLanguage }) }));
 vi.mock("@/lib/zone", () => ({ renderZone: async (z: string | undefined) => ({ zone: z ?? "America/Chicago" }) }));
 
-const runAskTurn = vi.hoisted(() => vi.fn(async (_o: Record<string, unknown>) => ANSWER as unknown));
+const runAskTurn = vi.hoisted(() => vi.fn<(o: Record<string, unknown>) => Promise<unknown>>(async () => ANSWER));
 vi.mock("@/lib/ask/turn", () => ({ runAskTurn: (o: Record<string, unknown>) => runAskTurn(o) }));
 
 const { POST, maxDuration, dynamic } = await import("./route");
@@ -136,6 +136,14 @@ describe("POST /api/accounts/[accountId]/ask: who", () => {
 
   it("a Technician gets the same bodiless 404 as signed out, and no turn is claimed (mutation: skip the Technician check -> FAILS)", async () => {
     s.access = { userId: "user_tech", isAgency: false, role: "technician" };
+    await bodiless(await call(), 404);
+    expect(claimAskTurn).not.toHaveBeenCalled();
+    expect(billingVerdictFor).not.toHaveBeenCalled();
+    expect(runAskTurn).not.toHaveBeenCalled();
+  });
+
+  it("a client whose role could not be settled (null) gets the same 404, no claim and no turn: it fails closed like the database (mutation: refuse only role === \"technician\" -> FAILS)", async () => {
+    s.access = { userId: "user_unsettled", isAgency: false, role: null };
     await bodiless(await call(), 404);
     expect(claimAskTurn).not.toHaveBeenCalled();
     expect(billingVerdictFor).not.toHaveBeenCalled();

@@ -403,7 +403,47 @@ function turnCallback(call: ts.CallExpression): { arrow: ts.ArrowFunction; turn:
   if (!ts.isCallExpression(turn) || !turn.arguments.includes(depsProp.parent) || !ts.isIdentifier(turn.expression) || turn.expression.text !== "runAskTurn") return null;
   const held = unwrap(turn.parent);
   if (!ts.isAwaitExpression(held) && !ts.isReturnStatement(held)) return null;
+  // Fix round 1 (review Important 2): nothing later in either literal may replace the logger at runtime. No spread,
+  // no computed or method key, and `noteOpened` / `deps` each named exactly once.
+  const depsKeys = plainKeys(deps);
+  const argKeys = plainKeys(depsProp.parent);
+  if (!depsKeys || !argKeys || depsKeys.filter((k) => k === "noteOpened").length !== 1 || argKeys.filter((k) => k === "deps").length !== 1) return null;
+  // ...and the callee is THE turn: a plain named import from @/lib/ask/turn, and the name is bound nowhere else.
+  if (!turnIsTheImport(call.getSourceFile())) return null;
   return { arrow, turn };
+}
+
+/** An object literal's keys when every property is `name: value` or `name` with a plain (identifier, string or number)
+ *  key; null for a spread, a method, an accessor or a computed key, any of which could stand in for a property. */
+function plainKeys(o: ts.ObjectLiteralExpression): string[] | null {
+  const keys: string[] = [];
+  for (const p of o.properties) {
+    if (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) return null;
+    if (!ts.isIdentifier(p.name) && !ts.isStringLiteral(p.name) && !ts.isNumericLiteral(p.name)) return null;
+    keys.push(p.name.text);
+  }
+  return keys;
+}
+
+/** `runAskTurn` in this file is exactly one binding, `import { runAskTurn } from "@/lib/ask/turn"` (not type-only, not
+ *  aliased), and every other mention of the name is a call's callee: no local function, const, parameter or alias. */
+function turnIsTheImport(sf: ts.SourceFile): boolean {
+  let imports = 0;
+  let other = 0;
+  const visit = (n: ts.Node): void => {
+    if (ts.isIdentifier(n) && n.text === "runAskTurn") {
+      const p = n.parent;
+      if (ts.isImportSpecifier(p) && p.name === n && !p.propertyName && !p.isTypeOnly) {
+        const decl = p.parent.parent.parent;
+        const fromTurn = ts.isImportDeclaration(decl) && ts.isStringLiteral(decl.moduleSpecifier)
+          && decl.moduleSpecifier.text === "@/lib/ask/turn" && !decl.importClause?.isTypeOnly;
+        if (fromTurn) imports++; else other++;
+      } else if (!(ts.isCallExpression(p) && p.expression === n)) other++;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return imports === 1 && other === 0;
 }
 
 /**
@@ -923,6 +963,21 @@ describe("the walk itself, the turn callback (self-tests on their own throwaway 
     "extra-property.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => noteOpenedApi(access, a, { kind: "contact", recordId: id, extra: 1 }) } });`),
     "two-params.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string, x?: string) => noteOpenedApi(access, a, { kind: "contact", recordId: id }) } });`),
     "inner-function.ts": route(`${ACCESS} const later = async () => runAskTurn({ deps: { noteOpened: ${CB} } }); return await later();`),
+    // Fix round 1 (end-of-PR review, Important 2): shapes that replace the logger at runtime.
+    "spread-in-deps.ts": route(`${ACCESS} const fake = { noteOpened: async () => true }; return await runAskTurn({ deps: { noteOpened: ${CB}, ...fake } });`),
+    "spread-in-turn-arg.ts": route(`${ACCESS} const rest = { deps: { noteOpened: async () => true } }; return await runAskTurn({ deps: { noteOpened: ${CB} }, ...rest });`),
+    "duplicate-noteOpened.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: ${CB}, noteOpened: async () => true } });`),
+    "duplicate-noteOpened-quoted.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: ${CB}, "noteOpened": async () => true } });`),
+    "duplicate-deps.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: ${CB} }, deps: { noteOpened: async () => true } });`),
+    "computed-key-deps.ts": route(`${ACCESS} const k = "noteOpened"; return await runAskTurn({ deps: { noteOpened: ${CB}, [k]: async () => true } });`),
+    "shadowed-turn.ts": route(`${ACCESS} const runAskTurn = async (o: unknown) => o; return await runAskTurn({ deps: { noteOpened: ${CB} } });`),
+    "local-turn-no-import.ts": HEAD.replace("import { runAskTurn } from \"@/lib/ask/turn\";\n", "")
+      + "async function runAskTurn(o: unknown) { return o; }\n"
+      + `export async function POST(a: string) { ${ACCESS} return await runAskTurn({ deps: { noteOpened: ${CB} } }); }\n`,
+    "turn-from-elsewhere.ts": HEAD.replace("from \"@/lib/ask/turn\"", "from \"./fake-turn\"")
+      + `export async function POST(a: string) { ${ACCESS} return await runAskTurn({ deps: { noteOpened: ${CB} } }); }\n`,
+    "turn-aliased-import.ts": HEAD.replace("import { runAskTurn } from", "import { somethingElse as runAskTurn } from")
+      + `export async function POST(a: string) { ${ACCESS} return await runAskTurn({ deps: { noteOpened: ${CB} } }); }\n`,
   };
   for (const [n, b] of Object.entries(NEAR_MISSES)) put(`lib/turn-bad/${n}`, b);
 
