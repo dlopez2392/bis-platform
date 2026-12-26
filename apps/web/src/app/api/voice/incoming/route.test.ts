@@ -1193,25 +1193,20 @@ describe("POST /api/voice/incoming — today's status and the closed days (S-47d
     expect(acceptedInstructions()).not.toContain("TODAY:");
   });
 
+  afterEach(() => { vi.useRealTimers(); });
+
   it("the closed days reach the SAME payload the call is stamped with, as the literal line she reads", async () => {
-    // The fixture is a closure on FIXED dates, and a closed day already over is dropped from what
-    // she is told (`payload.ts`), so the clock is pinned before it. On the real clock this went red
-    // on 2026-12-26, for every branch.
+    listClosedDaysFromMock.mockResolvedValue([XMAS_ROW]);
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-10-24T18:00:00.000Z"));
-    try {
-      listClosedDaysFromMock.mockResolvedValue([XMAS_ROW]);
-      unwrapMock.mockResolvedValue(callIncomingEvent());
-      await POST(req());
-      const [, , payload] = ensureKnowledgeSnapshotMock.mock.calls[0]! as [unknown, string, { closed_days: { line: string }[] }];
-      expect(payload.closed_days[0]!.line).toBe("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
-      expect(acceptedInstructions()).toContain(
-        "CLOSED DAYS (the business is closed all day on these dates, and no time on them can be booked):",
-      );
-      expect(acceptedInstructions()).toContain("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
-    } finally {
-      vi.useRealTimers();
-    }
+    vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z")); // before the Dec 24-25 closure, so the closed day is still ahead whatever today is
+    unwrapMock.mockResolvedValue(callIncomingEvent());
+    await POST(req());
+    const [, , payload] = ensureKnowledgeSnapshotMock.mock.calls[0]! as [unknown, string, { closed_days: { line: string }[] }];
+    expect(payload.closed_days[0]!.line).toBe("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
+    expect(acceptedInstructions()).toContain(
+      "CLOSED DAYS (the business is closed all day on these dates, and no time on them can be booked):",
+    );
+    expect(acceptedInstructions()).toContain("- Thursday, December 24 to Friday, December 25, 2026 (holiday)");
   });
 
   it("every new read is for the route's own resolved account, never a hardcoded or different one", async () => {

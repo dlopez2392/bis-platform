@@ -22,6 +22,8 @@ const STORED_SERVICES = [{
   sentence_en: "The price for Inspection is $99.", sentence_es: "El precio de Inspección es $99.",
 }];
 
+afterEach(() => { vi.useRealTimers(); });
+
 beforeEach(() => {
   for (const f of Object.values(db)) f.mockReset();
   db.getVoiceProfile.mockResolvedValue(PROFILE);
@@ -211,17 +213,10 @@ describe("saveKnowledgeParts (spec 4.1, 5.7; SD10)", () => {
     const XMAS = { id: "cd1", account_id: "acc", starts_on: "2026-12-24", ends_on: "2026-12-25",
       reason: "holiday" as const, created_by: "owner_1", created_at: "2026-10-01T00:00:00Z" };
 
-    beforeEach(() => {
-      // The fixture is a closure on FIXED dates, and a closed day already over is dropped from what
-      // she is told (`payload.ts`), so the clock is pinned before it. On the real clock this went red
-      // on 2026-12-26, for every branch.
-      vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(new Date("2026-10-24T18:00:00.000Z"));
-    });
-    afterEach(() => { vi.useRealTimers(); });
-
     it("the closed days read reaches the payload, each by the line she reads (mutation: omit closedDays from buildKnowledgePayload -> FAILS)", async () => {
       db.listClosedDaysFrom.mockResolvedValue([XMAS]);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-01T18:00:00.000Z")); // before the Dec 24-25 closure, so the closed day is still ahead whatever today is
       expect(await saveKnowledgeParts(CLIENT, "acc", "user_1", { facts: "x" })).toEqual({ ok: true, version: 5 });
       expect(sent().payload.closed_days).toEqual([
         { starts_on: "2026-12-24", ends_on: "2026-12-25", reason: "holiday", line: "- Thursday, December 24 to Friday, December 25, 2026 (holiday)" },
