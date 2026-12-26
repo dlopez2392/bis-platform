@@ -60,9 +60,20 @@
 #   NEXT_PUBLIC_SUPABASE_ANON_KEY  <- ANON_KEY
 #   SUPABASE_SERVICE_ROLE_KEY      <- SERVICE_ROLE_KEY
 #   SUPABASE_DB_URL                <- DB_URL
+#   BIS_REPLICA_JWT_SECRET         <- JWT_SECRET   (verify only, see below)
 # The two keys are the CLI's legacy JWTs, signed with the local stack's
 # default secret; they open nothing but this runner's stack. They are still
-# never printed. ci-target-guard.sh --local-stack checks all four next.
+# never printed. ci-target-guard.sh --local-stack checks the four next.
+#
+# BIS_REPLICA_JWT_SECRET (2026-12-26, Ask panel PR 1). The web tests that need
+# a REAL signed-in client (`*.live.test.ts` that sign a token as Owner, Staff,
+# Technician or the agency, so row-level security decides, not a mock) sign
+# with the secret the stack's PostgREST verifies. That secret is the stack's
+# own JWT_SECRET from `supabase status` (the CLI's public local default, the
+# one the two keys above are signed with), so it opens nothing but this
+# runner's stack. Verify only: e2e signs in through Clerk and never needs it.
+# A status without it is a warning, not a stop: the tests that need it then
+# FAIL under CI, naming the variable.
 #
 # Tested by apps/web/ci/ci-local-supabase.test.ts (fake supabase, psql,
 # docker, sudo, nsenter and sysctl).
@@ -282,7 +293,7 @@ fi
 
 # KEY="value" lines; anything else the CLI prints is ignored. Values are read,
 # never echoed: a missing one is named by its KEY.
-api_url="" db_url="" anon_key="" service_key=""
+api_url="" db_url="" anon_key="" service_key="" jwt_secret=""
 unquote() { local v="$1"; v="${v#\"}"; v="${v%\"}"; printf '%s' "$v"; }
 while IFS= read -r line; do
   case "$line" in
@@ -290,6 +301,7 @@ while IFS= read -r line; do
     DB_URL=*) db_url="$(unquote "${line#DB_URL=}")" ;;
     ANON_KEY=*) anon_key="$(unquote "${line#ANON_KEY=}")" ;;
     SERVICE_ROLE_KEY=*) service_key="$(unquote "${line#SERVICE_ROLE_KEY=}")" ;;
+    JWT_SECRET=*) jwt_secret="$(unquote "${line#JWT_SECRET=}")" ;;
   esac
 done < <(supabase status --workdir "$work" -o env)
 
@@ -325,6 +337,10 @@ schema_seconds=$((SECONDS - schema_at))
   echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$anon_key"
   echo "SUPABASE_SERVICE_ROLE_KEY=$service_key"
   echo "SUPABASE_DB_URL=$db_url"
+  if [ "$trust_clerk" = 0 ] && [ -n "$jwt_secret" ]; then echo "BIS_REPLICA_JWT_SECRET=$jwt_secret"; fi
 } >> "$GITHUB_ENV"
+if [ "$trust_clerk" = 0 ] && [ -z "$jwt_secret" ]; then
+  echo "::warning::\`supabase status -o env\` printed no JWT_SECRET, so BIS_REPLICA_JWT_SECRET was not set: ask-rls.live.test.ts, which signs a real token, will fail under CI naming it. If the pinned CLI renamed its status variables, map the new name here."
+fi
 
 echo "::notice::Local Supabase stack (Postgres $got_major): supabase start ${start_seconds}s, bootstrap and migrations ${schema_seconds}s.${kong_ports_note}${trust_note}"

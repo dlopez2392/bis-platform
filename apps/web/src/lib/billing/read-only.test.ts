@@ -189,6 +189,8 @@ const READ_ONLY_ALLOWED: Record<string, string> = {
 /** The non-GET handlers under app/api/accounts, each with how a paused account is answered. */
 const NON_GET_HANDLERS: Record<string, string> = {
   "app/api/accounts/[accountId]/contacts/[contactId]/ai-summary/route.ts#POST": "AI off while paused (G21)",
+  // Ask panel PR 1: a question, never a write to the business; paused answers refused/paused before any claim or model call.
+  "app/api/accounts/[accountId]/ask/route.ts#POST": "refused/paused while paused, before the claim or any model call (G21)",
 };
 
 /** Plan Global Constraints: the only non-test files that read the billing standing, exactly these five. */

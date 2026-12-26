@@ -22,7 +22,9 @@ const API = "app/api/accounts/[accountId]";
 const ENTRY_ROOTS = [A, "app/api/accounts"];
 const ACTION_ROOTS = [A, "lib"];
 const ENTRY_RE = /^(page|route|layout|template|default)\.[jt]sx?$/;
-const GUARDS = new Set(["requireAccountAccess", "requireAccountOwner", "requireAgencyOnlyAccountAccess", "requireNotTechnician", "apiAccountAccess"]);
+// apiAccountAccessWithRole (Ask panel PR 1): the same admission as apiAccountAccess, plus the caller's role.
+const GUARDS = new Set(["requireAccountAccess", "requireAccountOwner", "requireAgencyOnlyAccountAccess", "requireNotTechnician", "apiAccountAccess",
+  "apiAccountAccessWithRole"]);
 const AUTH = "lib/auth.ts";
 /** The cases that read every app source file: gate.test.ts's budget, since beside the whole suite they run slower than alone. */
 const WHOLE_TREE = 30_000;
@@ -53,6 +55,9 @@ const RECORD: Record<string, "noteOpened" | "noteOpenedApi"> = {
   ...Object.fromEntries(["ai-summary", "document-requests", "document-requirements", "documents", "email", "groups", "places",
     "relationships", "summary", "texts"].map((r) => [`${API}/contacts/[contactId]/${r}/route.ts`, "noteOpenedApi" as const])),
   ...Object.fromEntries(["document-requests", "documents", "places"].map((r) => [`${API}/groups/[groupId]/${r}/route.ts`, "noteOpenedApi" as const])),
+  // Ask panel PR 1: customer_details opens a customer's record inside the turn; the route hands the turn the logger
+  // as its noteOpened callback (the one turn-callback shape, see turnCallback below).
+  [`${API}/ask/route.ts`]: "noteOpenedApi",
 };
 const LIST = "a list (owner ruling 2)";
 const SETTINGS = "settings";
@@ -362,6 +367,46 @@ function swallowed(call: ts.CallExpression, depth = 0): string | null {
   }
 }
 /**
+ * The ONE callback shape (Ask panel PR 1, coordinator ruling 2026-12-26). A noteOpenedApi call is a turn callback
+ * only when ALL of these hold, and then it answers the arrow it is the body of and the turn call it is handed to:
+ * - the call is the arrow's WHOLE concise body (no block, no await, no `!`, no `.then`, no comma), so the arrow
+ *   returns exactly the logger's verdict for the turn to ask;
+ * - the arrow has exactly one parameter, a plain name, and the call's third argument is an object literal of exactly
+ *   `kind: "contact"` and `recordId: <that parameter>`; it has three arguments, the first a plain name that is not
+ *   the parameter (badLoggerArgs then finds that name's const in the ROUTE function, bound to a guard);
+ * - the arrow is the value of a property named `noteOpened`, in an object literal that is the value of a property
+ *   named `deps`, in an object literal that is an argument of a direct call to `runAskTurn`;
+ * - that runAskTurn call is awaited or returned, and `swallowed` finds nothing that lets it fail open.
+ * Where the fail-closed check lives: lib/ask/tools.ts customer_details asks the callback before any read of the
+ * record, and lib/ask/tools.test.ts pins a refused open as not_found with no record read.
+ */
+function turnCallback(call: ts.CallExpression): { arrow: ts.ArrowFunction; turn: ts.CallExpression } | null {
+  const arrow = call.parent;
+  if (!ts.isArrowFunction(arrow) || arrow.body !== call || arrow.parameters.length !== 1) return null;
+  const param = arrow.parameters[0]!;
+  if (!ts.isIdentifier(param.name) || param.dotDotDotToken || param.initializer) return null;
+  const [first, second, ref, ...rest] = call.arguments;
+  if (!first || !second || !ref || rest.length > 0 || !ts.isIdentifier(first) || first.text === param.name.text) return null;
+  if (!ts.isObjectLiteralExpression(ref) || ref.properties.length !== 2) return null;
+  const prop = (name: string) => ref.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === name);
+  const kind = prop("kind");
+  const recordId = prop("recordId");
+  if (!kind || !ts.isStringLiteral(kind.initializer) || kind.initializer.text !== "contact") return null;
+  if (!recordId || !ts.isIdentifier(recordId.initializer) || recordId.initializer.text !== param.name.text) return null;
+  const holder = arrow.parent;
+  if (!ts.isPropertyAssignment(holder) || holder.initializer !== arrow || !ts.isIdentifier(holder.name) || holder.name.text !== "noteOpened") return null;
+  const deps = holder.parent;
+  if (!ts.isObjectLiteralExpression(deps) || !ts.isPropertyAssignment(deps.parent) || deps.parent.initializer !== deps) return null;
+  const depsProp = deps.parent;
+  if (!ts.isIdentifier(depsProp.name) || depsProp.name.text !== "deps" || !ts.isObjectLiteralExpression(depsProp.parent)) return null;
+  const turn = depsProp.parent.parent;
+  if (!ts.isCallExpression(turn) || !turn.arguments.includes(depsProp.parent) || !ts.isIdentifier(turn.expression) || turn.expression.text !== "runAskTurn") return null;
+  const held = unwrap(turn.parent);
+  if (!ts.isAwaitExpression(held) && !ts.isReturnStatement(held)) return null;
+  return { arrow, turn };
+}
+
+/**
  * Review I3: a logger call a caller could skip is refused. noteOpened must be `await noteOpened(…)` as a
  * statement or in an expression, or an element of an array literal that is the argument of a `Promise.all`
  * call that is itself directly awaited. noteOpenedApi must be `if (!(await noteOpenedApi(…))) return …`.
@@ -372,8 +417,10 @@ function badLoggerCalls(sf: ts.SourceFile): string[] {
   const bad: string[] = [];
   const at = (n: ts.Node) => `${sf.fileName}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
   for (const c of [...calls(sf, "noteOpened"), ...calls(sf, "noteOpenedApi")]) {
-    const why = swallowed(c);
-    if (why) bad.push(`${at(c)} ${(c.expression as ts.Identifier).text} ${why}`);
+    // A turn callback is held to its turn call instead: that call must not be able to fail open.
+    const cb = (c.expression as ts.Identifier).text === "noteOpenedApi" ? turnCallback(c) : null;
+    const why = swallowed(cb ? cb.turn : c);
+    if (why) bad.push(`${at(c)} ${(c.expression as ts.Identifier).text} ${cb ? `(a turn callback) whose runAskTurn call ${why}` : why}`);
   }
   for (const c of calls(sf, "noteOpened")) {
     const p = unwrap(c.parent);
@@ -385,6 +432,7 @@ function badLoggerCalls(sf: ts.SourceFile): string[] {
     if (!awaited && !inAll) bad.push(`${at(c)} noteOpened is neither awaited nor in an awaited Promise.all`);
   }
   for (const c of calls(sf, "noteOpenedApi")) {
+    if (turnCallback(c)) continue;   // the one callback shape: its verdict is the arrow's return, asked by the turn
     const aw = unwrap(c.parent);
     const not = ts.isAwaitExpression(aw) ? unwrap(aw.parent) : null;
     const iff = not && ts.isPrefixUnaryExpression(not) && not.operator === ts.SyntaxKind.ExclamationToken ? unwrap(not.parent) : null;
@@ -418,7 +466,9 @@ function badLoggerArgs(sf: ts.SourceFile): string[] {
   for (const c of [...calls(sf, "noteOpened"), ...calls(sf, "noteOpenedApi")]) {
     const logger = (c.expression as ts.Identifier).text;
     const arg = c.arguments[0];
-    const fn = ownFunction(c);
+    // A turn callback's access is the ROUTE function's const (the arrow's own parameter is never it: turnCallback).
+    const cb = logger === "noteOpenedApi" ? turnCallback(c) : null;
+    const fn = cb ? ownFunction(cb.arrow) : ownFunction(c);
     if (!arg || !ts.isIdentifier(arg) || !fn) { bad.push(`${at(c)} ${logger}'s first argument is not a name bound to a guard's answer`); continue; }
     if (fn.parameters.some((p) => boundNames(p.name).includes(arg.text))) { bad.push(`${at(c)} ${logger}'s first argument is a parameter`); continue; }
     const decls: ts.VariableDeclaration[] = [];
@@ -826,5 +876,67 @@ describe("the walk itself, final review M1 and M2 (self-tests on their own throw
   });
   it("the argument check accepts a const bound to an awaited guard call in the same function, page and API shapes (M2)", () => {
     expect(badLoggerArgs(parse(join(base, "lib/args/ok.ts")))).toEqual([]);
+  });
+});
+
+/**
+ * The Ask panel (PR 1, Task 5; coordinator ruling 2026-12-26): ONE more accepted shape, the logger handed to a turn
+ * as a callback. The record is opened inside the turn (customer_details), so the route cannot log it in its own body;
+ * the fail-closed check is the consumer's (lib/ask/tools.ts asks the callback before any read of the record, pinned
+ * by lib/ask/tools.test.ts). Everything about the callback is pinned here so it cannot be bent into a log that a
+ * caller could skip: see isTurnCallback.
+ */
+describe("the walk itself, the turn callback (self-tests on their own throwaway tree)", () => {
+  const base = mkdtempSync(join(tmpdir(), "access-log-routes-turn-"));
+  afterAll(() => rmSync(base, { recursive: true, force: true }));
+  const put = (f: string, body: string) => { mkdirSync(join(base, f, ".."), { recursive: true }); writeFileSync(join(base, f), body); };
+  const HEAD = "import { apiAccountAccessWithRole, apiAccountAccess } from \"@/lib/auth\";\n"
+    + "import { noteOpenedApi } from \"@/lib/access-log/note\";\nimport { runAskTurn } from \"@/lib/ask/turn\";\n"
+    + "declare function other(o: unknown): Promise<unknown>;\ndeclare function lookAlike(a: string): Promise<{ isAgency: boolean }>;\n";
+  const ACCESS = "const access = await apiAccountAccessWithRole(a); if (!access) return 404;";
+  const CB = "(id: string) => noteOpenedApi(access, a, { kind: \"contact\", recordId: id })";
+  const route = (body: string) => `${HEAD}export async function POST(a: string) { ${body} }\n`;
+
+  put("lib/turn/ok.ts", route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: ${CB} } });`));
+  put("lib/turn/ok-returned.ts", route(`${ACCESS} return runAskTurn({ deps: { noteOpened: ${CB} } });`));
+  put("lib/turn/ok-plain-guard.ts", route(`const access = await apiAccountAccess(a); if (!access) return 404; return await runAskTurn({ deps: { noteOpened: ${CB} } });`));
+  const NEAR_MISSES: Record<string, string> = {
+    "negated.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => !noteOpenedApi(access, a, { kind: "contact", recordId: id }) } });`),
+    "ignored-void.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => { void noteOpenedApi(access, a, { kind: "contact", recordId: id }); return Promise.resolve(true); } } });`),
+    "ignored-then.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => noteOpenedApi(access, a, { kind: "contact", recordId: id }).then(() => true) } });`),
+    "awaited-body.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: async (id: string) => await noteOpenedApi(access, a, { kind: "contact", recordId: id }) } });`),
+    "block-body.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => { return noteOpenedApi(access, a, { kind: "contact", recordId: id }); } } });`),
+    "comma-body.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => (console.log(id), noteOpenedApi(access, a, { kind: "contact", recordId: id })) } });`),
+    "access-literal.ts": route(`const access = { isAgency: false }; return await runAskTurn({ deps: { noteOpened: ${CB} } });`),
+    "access-look-alike.ts": route(`const access = await lookAlike(a); return await runAskTurn({ deps: { noteOpened: ${CB} } });`),
+    "first-arg-literal.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => noteOpenedApi({ isAgency: false }, a, { kind: "contact", recordId: id }) } });`),
+    "first-arg-param.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (access: never) => noteOpenedApi(access, a, { kind: "contact", recordId: access }) } });`),
+    "never-passed.ts": route(`${ACCESS} const deps = { noteOpened: ${CB} }; return deps ? 1 : 2;`),
+    "passed-elsewhere.ts": route(`${ACCESS} return await other({ deps: { noteOpened: ${CB} } });`),
+    "held-deps.ts": route(`${ACCESS} const deps = { noteOpened: ${CB} }; return await runAskTurn({ deps });`),
+    "other-property.ts": route(`${ACCESS} return await runAskTurn({ deps: { onOpen: ${CB} } });`),
+    "turn-unawaited.ts": route(`${ACCESS} void runAskTurn({ deps: { noteOpened: ${CB} } }); return 1;`),
+    "turn-in-empty-catch.ts": route(`${ACCESS} try { return await runAskTurn({ deps: { noteOpened: ${CB} } }); } catch { } return 1;`),
+    "record-id-literal.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => noteOpenedApi(access, a, { kind: "contact", recordId: "x" + id }) } });`),
+    "record-id-outer.ts": route(`${ACCESS} const k = "k"; return await runAskTurn({ deps: { noteOpened: (id: string) => noteOpenedApi(access, a, { kind: "contact", recordId: k }) } });`),
+    "kind-not-contact.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => noteOpenedApi(access, a, { kind: "call", recordId: id }) } });`),
+    "extra-property.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string) => noteOpenedApi(access, a, { kind: "contact", recordId: id, extra: 1 }) } });`),
+    "two-params.ts": route(`${ACCESS} return await runAskTurn({ deps: { noteOpened: (id: string, x?: string) => noteOpenedApi(access, a, { kind: "contact", recordId: id }) } });`),
+    "inner-function.ts": route(`${ACCESS} const later = async () => runAskTurn({ deps: { noteOpened: ${CB} } }); return await later();`),
+  };
+  for (const [n, b] of Object.entries(NEAR_MISSES)) put(`lib/turn-bad/${n}`, b);
+
+  it.each(["ok.ts", "ok-returned.ts", "ok-plain-guard.ts"])("accepts %s: the logger as the whole body of the turn's noteOpened callback, access from a guard in the route function", (n) => {
+    const sf = parse(join(base, "lib/turn", n));
+    expect(badLoggerCalls(sf)).toEqual([]);
+    expect(badLoggerArgs(sf)).toEqual([]);
+  });
+  it.each(Object.keys(NEAR_MISSES))("refuses the near-miss %s", (n) => {
+    const sf = parse(join(base, "lib/turn-bad", n));
+    expect([...badLoggerCalls(sf), ...badLoggerArgs(sf)].length).toBeGreaterThan(0);
+  });
+  it("the callback shape is the ONLY new acceptance: the same call outside a turn is still refused as before", () => {
+    put("lib/turn-bad2/bare-arrow.ts", route(`${ACCESS} const f = ${CB}; return await f("k");`));
+    expect(badLoggerCalls(parse(join(base, "lib/turn-bad2/bare-arrow.ts")))).not.toEqual([]);
   });
 });

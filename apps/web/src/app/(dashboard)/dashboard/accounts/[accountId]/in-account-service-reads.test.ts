@@ -200,6 +200,10 @@ const ALLOWED: Record<string, Reason> = {
   "app/api/accounts/[accountId]/contacts/[contactId]/summary/route.ts": "proven-target",
   // The record's AI summary (item 8a-2): serviceDb for the gate, the claim, the completion and the save, only after getContact on the request client.
   "app/api/accounts/[accountId]/contacts/[contactId]/ai-summary/route.ts": "proven-target",
+  // The Ask panel (PR 1): serviceDb for exactly two things, after apiAccountAccessWithRole admitted the caller (a
+  // Technician refused): ask_turn_claim (service_role only; the account's switches and allowance, and this person's
+  // own turn row) and the turn's ledger writes. Every record the turn reads goes through dbForRequest() under RLS.
+  "app/api/accounts/[accountId]/ask/route.ts": "configuration",
   // The Documents card's requests (S-07 2b): getContact / readGroup on the request client first; ledgerDb for
   // the consent state after that proof.
   "app/api/accounts/[accountId]/contacts/[contactId]/document-requests/route.ts": "proven-target",

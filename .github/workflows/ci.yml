@@ -245,6 +245,10 @@ jobs:
       # migrations by `supabase db push`, in that order (grants attach when a
       # table is created). Writes the stack's URL, keys and DB URL to
       # GITHUB_ENV for the steps below, and reports how long each part took.
+      # Here (not in e2e) it also writes the stack's own JWT secret as
+      # BIS_REPLICA_JWT_SECRET (2026-12-26): the live web tests that sign a
+      # real per-role token, so row-level security decides, sign with it.
+      # It is the CLI's public local default and opens only this stack.
       - name: Start a local Supabase stack
         if: steps.scope.outputs.docs_only != 'true'
         run: bash .github/scripts/ci-local-supabase.sh
