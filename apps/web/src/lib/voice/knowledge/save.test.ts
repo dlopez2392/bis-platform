@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Bare factory: every @bis/db value save.ts calls is listed, so an unlisted call throws instead of passing.
 const db = vi.hoisted(() => ({
@@ -210,6 +210,15 @@ describe("saveKnowledgeParts (spec 4.1, 5.7; SD10)", () => {
   describe("closed days (S-47d)", () => {
     const XMAS = { id: "cd1", account_id: "acc", starts_on: "2026-12-24", ends_on: "2026-12-25",
       reason: "holiday" as const, created_by: "owner_1", created_at: "2026-10-01T00:00:00Z" };
+
+    beforeEach(() => {
+      // The fixture is a closure on FIXED dates, and a closed day already over is dropped from what
+      // she is told (`payload.ts`), so the clock is pinned before it. On the real clock this went red
+      // on 2026-12-26, for every branch.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-24T18:00:00.000Z"));
+    });
+    afterEach(() => { vi.useRealTimers(); });
 
     it("the closed days read reaches the payload, each by the line she reads (mutation: omit closedDays from buildKnowledgePayload -> FAILS)", async () => {
       db.listClosedDaysFrom.mockResolvedValue([XMAS]);
