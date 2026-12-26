@@ -13,7 +13,7 @@ export type PaletteGroup = "navigation" | "settings" | "actions";
 /** Actions are NAVIGATION-SAFE only (DESIGN.md rule 6 governs destructive
  *  work on its own surfaces). Nothing that writes tenant data belongs here:
  *  a fuzzy match is one keystroke from Enter. */
-export type PaletteActionId = "toggle-theme";
+export type PaletteActionId = "toggle-theme" | "open-ask";
 
 export type PaletteEntry = {
   id: string;
@@ -226,6 +226,22 @@ export function buildPaletteEntries(
     labelKey: "palette.action.toggleTheme",
     actionId: "toggle-theme",
   });
+
+  // Ask panel PR 2: opens the panel (components/ask/ask-shortcut.ts's openAskPanel), and writes nothing. Offered
+  // exactly where the topbar's Ask button is: inside an account, to whoever sees the whole business (the agency,
+  // an Owner, Staff). `isTechnician` is the layout's fail-closed flag, so an unsettled role is out here too.
+  if (base !== null && !isTechnician) {
+    entries.push({
+      kind: "action",
+      id: "action:open-ask",
+      label: label("palette.action.ask"),
+      group: "actions",
+      agencyOnly: false,
+      keywords: words("palette.action.ask", ["ask", "question", "assistant", "ai", "preguntar", "pregunta", "asistente", "ia"]),
+      labelKey: "palette.action.ask",
+      actionId: "open-ask",
+    });
+  }
 
   return entries;
 }
