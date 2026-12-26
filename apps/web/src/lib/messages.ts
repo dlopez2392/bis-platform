@@ -8996,6 +8996,16 @@ export const m = {
   "ask.link.contact.es": "Abrir la ficha de {name}",
   "ask.link.contactUnnamed": "Open this customer",
   "ask.link.contactUnnamed.es": "Abrir esta ficha",
+  "ask.refused.off": "Ask is switched off right now. The agency can switch it back on.",
+  "ask.refused.off.es": "Preguntar está apagado por ahora. La agencia puede volver a encenderlo.",
+  "ask.refused.allowance": "This month's questions are used up. The agency can raise the limit.",
+  "ask.refused.allowance.es": "Ya se usaron las preguntas de este mes. La agencia puede subir el límite.",
+  "ask.refused.slowDown": "That was a lot of questions in a short time. Wait a few minutes and ask again.",
+  "ask.refused.slowDown.es": "Fueron muchas preguntas en poco tiempo. Espere unos minutos y vuelva a preguntar.",
+  "ask.refused.paused": "Questions are paused for this business right now. The agency can turn them back on.",
+  "ask.refused.paused.es": "Las preguntas están en pausa para su negocio por ahora. La agencia puede reactivarlas.",
+  "ask.failed": "We couldn't answer that this time. Try asking again in a moment.",
+  "ask.failed.es": "No pudimos responder esta vez. Intente de nuevo en un momento.",
 } as const;
 
 export type MessageKey = keyof typeof m;
