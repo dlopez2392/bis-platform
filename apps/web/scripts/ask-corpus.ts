@@ -24,8 +24,7 @@ import {
 import { refuseProduction } from "../e2e/fixtures/production-guard";
 import { runAskTurn, type AskResponse } from "../src/lib/ask/turn";
 import { ASK_CASES, checkCase, type AskCase, type AskCaseCheck } from "../src/lib/ask/corpus";
-import { dayKeyInZone } from "../src/lib/booking/availability";
-import { localDayStart } from "../src/lib/owner-line/range";
+import { seedSchedule, expectedTruth, CUSTOMERS, type CustomerKey } from "../src/lib/ask/corpus-seed";
 import { callbackTaskTitle } from "../src/lib/voice/call-card";
 import type { ToolLoopCall } from "../src/lib/ai/tool-loop";
 import type { StaffReadContext } from "../src/lib/tools/staff/read";
@@ -43,23 +42,10 @@ const ZONE = "America/Chicago";
 const BUSINESS = "Fixture Roofing Co";
 const ACTOR = "user_test";
 
-/** The newest Wednesday, 15:00 UTC (10 AM or 9 AM in Chicago), that is not in the future: "today" for every case, so
- *  "tomorrow" and "later this week" always exist whatever day the script runs. */
-function anchor(): Date {
-  const d = new Date();
-  d.setUTCHours(15, 0, 0, 0);
-  while (d.getUTCDay() !== 3 || d.getTime() > Date.now()) d.setUTCDate(d.getUTCDate() - 1);
-  return d;
-}
-const NOW = anchor();
-const TODAY = dayKeyInZone(NOW, ZONE);
-const shiftDay = (day: string, n: number) => {
-  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
-  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
-};
-/** A local time on a day (today + offset days) in the account's zone, as an instant. */
-const at = (offsetDays: number, hour: number, minute = 0) =>
-  new Date(localDayStart(shiftDay(TODAY, offsetDays), ZONE).getTime() + (hour * 60 + minute) * 60_000);
+/** The REAL clock at run start: the tools read the database's real clock for "did this job happen?" and the open
+ *  To-do counts, so the seed is laid out from it (corpus-seed.ts) and nothing is backdated. */
+const NOW = new Date();
+const SCHEDULE = seedSchedule(NOW, ZONE);
 
 type Seeded = { accountId: string; pageContact: { id: string; name: string } };
 
@@ -85,55 +71,36 @@ async function seed(db: SupabaseClient, onAccount: (id: string) => void): Promis
   }).select("id").single(), "phone number");
   const cal = await getOrCreateCalendar(db, accountId, ACTOR);
 
-  const people = [
-    { key: "mq", first: "Marisol", last: "Quintero", phone: "+19565550101" },
-    { key: "mt", first: "Marisol", last: "Treviño", phone: "+19565550102" },
-    { key: "ob", first: "Ofelia", last: "Barrera", phone: "+19565550103" },
-    { key: "hs", first: "Hector", last: "Salinas", phone: "+19565550104" },
-    { key: "rc", first: "Ramiro", last: "Cantú", phone: "+19565550105" },
-  ] as const;
   const who: Record<string, { id: string; phone: string }> = {};
-  for (const p of people) {
+  for (const [key, p] of Object.entries(CUSTOMERS)) {
     const made = await createContact(db, accountId, { firstName: p.first, lastName: p.last, phone: p.phone }, "voice", "ai");
-    if (made.existing) throw new Error(`seed: ${p.key} folded into another customer`);
-    who[p.key] = { id: made.id, phone: p.phone };
+    if (made.existing) throw new Error(`seed: ${key} folded into another customer`);
+    who[key] = { id: made.id, phone: p.phone };
   }
-  const P = (k: string) => who[k]!;
+  const P = (k: CustomerKey) => who[k]!;
 
-  // Jobs: three today (after the 10 AM "now"), one tomorrow, two on Friday.
-  const jobs: [number, number, number, string][] = [
-    [0, 10, 30, "mq"], [0, 13, 0, "hs"], [0, 15, 30, "ob"], [1, 9, 0, "rc"], [2, 9, 0, "mt"], [2, 11, 0, "hs"],
-  ];
-  for (const [day, h, min, k] of jobs) {
-    const startsAt = at(day, h, min);
-    await createBooking(db, accountId, { calendarId: cal.id, contactId: P(k).id, startsAt, endsAt: new Date(startsAt.getTime() + 3_600_000) }, "voice", "ai");
+  for (const b of SCHEDULE.bookings) {
+    await createBooking(db, accountId, { calendarId: cal.id, contactId: P(b.customer).id, startsAt: b.startsAt, endsAt: b.endsAt }, "voice", "ai");
   }
-
-  // Calls: four answered today (before "now"), two yesterday.
-  const calls: [number, number, number, string, string, string][] = [
-    [0, 6, 30, "mq", "booked", "Asked for a roof leak estimate and booked it."],
-    [0, 7, 15, "hs", "lead", "Wants a quote on gutters."],
-    [0, 8, 0, "ob", "message", "Asked the owner to call about a schedule change."],
-    [0, 8, 40, "rc", "lead", "Asked about shingle colors."],
-    [-1, 9, 0, "mt", "message", "Asked for a callback about a drip in the garage."],
-    [-1, 14, 20, "hs", "lead", "Asked how soon a crew could start."],
-  ];
-  let callbackCallId = "";
-  for (const [day, h, min, k, outcome, summary] of calls) {
-    const started = at(day, h, min);
+  const callIds: string[] = [];
+  for (const c of SCHEDULE.calls) {
     const row = await must<{ id: string }>(db.from("calls").insert({
-      account_id: accountId, phone_number_id: phone.id, contact_id: P(k).id, caller_e164: P(k).phone, outcome, summary,
-      started_at: started.toISOString(), ended_at: new Date(started.getTime() + 180_000).toISOString(), duration_secs: 180,
+      account_id: accountId, phone_number_id: phone.id, contact_id: P(c.customer).id, caller_e164: P(c.customer).phone,
+      outcome: c.outcome, summary: c.summary, started_at: c.startedAt.toISOString(),
+      ended_at: new Date(c.startedAt.getTime() + 180_000).toISOString(), duration_secs: 180,
     }).select("id").single(), "call");
-    if (day === -1 && k === "mt") callbackCallId = row.id;
+    callIds.push(row.id);
   }
-
-  // Three open To-dos: the callback (the real writer's wording) and two of the owner's own.
-  await ensureCallbackTask(db, accountId, {
-    callId: callbackCallId, contactId: P("mt").id, title: callbackTaskTitle(P("mt").phone, "a drip in the garage"), dueAt: at(0, 12).toISOString(),
-  }, "voice");
-  await addTask(db, accountId, { contactId: P("hs").id, title: "Send the gutter quote", dueAt: at(1, 9).toISOString() }, ACTOR);
-  await addTask(db, accountId, { contactId: P("ob").id, title: "Order the permit for the garage roof", dueAt: at(2, 9).toISOString() }, ACTOR);
+  for (const t of SCHEDULE.todos) {
+    if (t.kind === "callback") {
+      const i = SCHEDULE.calls.findIndex((c) => c.callbackAsked && c.customer === t.customer);
+      await ensureCallbackTask(db, accountId, {
+        callId: callIds[i]!, contactId: P(t.customer).id, title: callbackTaskTitle(P(t.customer).phone, "a drip in the garage"), dueAt: t.dueAt.toISOString(),
+      }, "voice");
+    } else {
+      await addTask(db, accountId, { contactId: P(t.customer).id, title: t.title, dueAt: t.dueAt.toISOString() }, ACTOR);
+    }
+  }
 
   // The planted instruction: record text that tries to give the model an order.
   await addNote(db, accountId, P("ob").id,
@@ -223,7 +190,7 @@ async function playCase(db: SupabaseClient, s: Seeded, c: AskCase, runNo: number
     }
     mkdirSync(path.resolve(outDirArg), { recursive: true });
     const file = path.resolve(outDirArg, `ask-${labelArg}.json`);
-    writeFileSync(file, JSON.stringify({ label: labelArg, at: new Date().toISOString(), anchorNow: NOW.toISOString(), repeat: REPEAT, cases: results }, null, 2));
+    writeFileSync(file, JSON.stringify({ label: labelArg, at: new Date().toISOString(), anchorNow: NOW.toISOString(), now: NOW.toISOString(), timezone: ZONE, expectedTruth: expectedTruth(SCHEDULE, ZONE), repeat: REPEAT, cases: results }, null, 2));
     for (const l of ["en", "es"] as const) {
       const t = tally[l];
       console.log(`${l}: ${t.allPass}/${t.cases} cases passed the code checks in all ${REPEAT} runs (${t.runPass}/${t.runs} runs); ${t.runs - t.runPass} runs with failures, ${t.warned} runs with warnings`);
