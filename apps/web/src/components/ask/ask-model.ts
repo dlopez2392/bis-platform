@@ -13,11 +13,14 @@ export const ASK_LINKS_SHOWN = 4;
 export type AskMessage = AskRequest["messages"][number];
 export type AskLinkView = { href: string; label: string };
 
-/** What one question came to. `failed.text` is the server's own words when it sent some, else null (the panel's words). */
+/**
+ * What one question came to. `failed.text` is the server's own words when it sent some, else null (the panel's words);
+ * `failed.network` says the request never got an answer at all (only then does the panel mention the connection).
+ */
 export type AskOutcome =
   | { status: "answer"; text: string; links: AskLinkView[] }
   | { status: "refused"; text: string }
-  | { status: "failed"; text: string | null }
+  | { status: "failed"; text: string | null; network: boolean }
   | { status: "unavailable" };
 
 export type AskTurn = { id: string; question: string } & ({ status: "waiting" } | AskOutcome);
@@ -90,17 +93,23 @@ export function askBody(turns: readonly AskTurn[], turnId: string, pathname: str
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** A link button only when it stays inside this account; anything else the server could never have built is dropped. */
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const UUID_SRC = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+
+/**
+ * A link button only in one of the exact shapes the server builds (lib/ask/links.ts) for THIS account: the calendar,
+ * the calls, the To do list, or one customer's record by uuid. Anything else (another account, another page, `..`,
+ * a backslash, `//`, a query or a fragment) is something the server never sends, and is dropped.
+ */
 function linkOf(accountId: string, v: unknown): AskLinkView | null {
   if (!isObject(v) || typeof v.href !== "string" || typeof v.label !== "string" || v.label.trim() === "") return null;
-  const base = `/dashboard/accounts/${accountId}`;
-  if (v.href !== base && !v.href.startsWith(`${base}/`)) return null;
-  return { href: v.href, label: v.label };
+  const shape = new RegExp(`^/dashboard/accounts/${escapeRe(accountId)}/(?:calendar|calls|tasks|contacts/${UUID_SRC})$`, "i");
+  return shape.test(v.href) ? { href: v.href, label: v.label } : null;
 }
 
 /** One HTTP reply, read into an outcome. A 404 is "not available"; a body that is not one of the route's three shapes is a failure. */
 export function readAskReply(accountId: string, status: number, bodyText: string): AskOutcome {
-  const failed: AskOutcome = { status: "failed", text: null };
+  const failed: AskOutcome = { status: "failed", text: null, network: false };
   if (status === 404) return { status: "unavailable" };
   if (status !== 200 && status !== 429) return failed;
   let body: unknown;
@@ -112,7 +121,7 @@ export function readAskReply(accountId: string, status: number, bodyText: string
   if (!isObject(body) || typeof body.text !== "string") return failed;
   if (body.state === "refused") return { status: "refused", text: body.text };
   if (status !== 200) return failed;
-  if (body.state === "failed") return { status: "failed", text: body.text };
+  if (body.state === "failed") return { status: "failed", text: body.text, network: false };
   if (body.state !== "answer") return failed;
   const links = (Array.isArray(body.links) ? body.links : [])
     .map((l) => linkOf(accountId, l))
@@ -132,7 +141,7 @@ export async function sendAsk(accountId: string, body: AskRequest, signal: Abort
     });
     return readAskReply(accountId, res.status, await res.text());
   } catch {
-    return { status: "failed", text: null };
+    return { status: "failed", text: null, network: true };
   }
 }
 

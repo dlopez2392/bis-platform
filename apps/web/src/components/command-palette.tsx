@@ -284,6 +284,8 @@ export function CommandPalette({
           (F-107 r2 review, item 5) and same open handler as the desktop
           trigger below — one palette, two entry points. */}
       <Button
+        // The Ask panel sends focus here when it closes and its own trigger is not displayed (ask-panel.tsx).
+        data-palette-trigger=""
         variant="ghost"
         size="icon-sm"
         onClick={() => setOpen(true)}
@@ -295,6 +297,7 @@ export function CommandPalette({
         <Search className="size-4" aria-hidden />
       </Button>
       <Button
+        data-palette-trigger=""
         variant="ghost"
         size="sm"
         onClick={() => setOpen(true)}

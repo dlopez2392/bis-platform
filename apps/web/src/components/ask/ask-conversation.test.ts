@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { makeTr } from "@/lib/record/copy";
 import { m } from "@/lib/messages";
 import {
-  AskConversation, AskEmpty, AskTurnView, AskComposer, askComposerKeyDown, askAnnouncement,
+  AskConversation, AskEmpty, AskTurnView, AskComposer, AskTrigger, askComposerKeyDown, askAnnouncement,
 } from "./ask-conversation";
 import type { AskTurn } from "./ask-model";
 
@@ -72,17 +72,24 @@ describe("each response state renders", () => {
   });
 
   it("failed: the server's words when it sent some, the panel's own otherwise, and Try again", () => {
-    const withServer = turnHtml({ id: "1", question: "q", status: "failed", text: "We couldn't answer that this time." });
+    const withServer = turnHtml({ id: "1", question: "q", status: "failed", text: "We couldn't answer that this time.", network: false });
     expect(withServer).toContain("We couldn&#x27;t answer that this time.");
     expect(withServer).toContain("data-ask-retry");
-    const network = turnHtml({ id: "1", question: "q", status: "failed", text: null });
-    expect(network).toContain(m["ask.panel.failed"].replace("'", "&#x27;"));
+    const network = turnHtml({ id: "1", question: "q", status: "failed", text: null, network: true });
+    expect(network).toContain(m["ask.panel.failedNetwork"].replace("'", "&#x27;"));
     expect(network).toContain(m["ask.panel.tryAgain"]);
+  });
+
+  it("a failure that DID get a reply (a 500, a 400, a body that is not JSON) never blames the connection (mutation: one line for both -> FAILS)", () => {
+    const server = turnHtml({ id: "1", question: "q", status: "failed", text: null, network: false });
+    expect(server).toContain(m["ask.panel.failedServer"]);
+    expect(server).not.toMatch(/connection/i);
   });
 
   it("unavailable (404): says Ask is not available here, and offers nothing to retry", () => {
     const html = turnHtml({ id: "1", question: "q", status: "unavailable" });
     expect(html).toContain(m["ask.panel.unavailable"].replace("'", "&#x27;"));
+    expect(html).toContain("Reload the page");
     expect(html).not.toContain("data-ask-retry");
   });
 
@@ -94,7 +101,7 @@ describe("each response state renders", () => {
 describe("Try again re-sends the same question", () => {
   it("pressing it hands the turn's id back (mutation: drop onRetry from the button -> FAILS)", () => {
     const onRetry = vi.fn();
-    const tree = AskTurnView({ turn: { id: "t7", question: "Who called?", status: "failed", text: null }, tr: en, busy: false, onRetry });
+    const tree = AskTurnView({ turn: { id: "t7", question: "Who called?", status: "failed", text: null, network: true }, tr: en, busy: false, onRetry });
     const buttons = findAll(tree, (p) => p["data-ask-retry"] !== undefined);
     expect(buttons).toHaveLength(1);
     (buttons[0]!.props.onClick as () => void)();
@@ -102,7 +109,7 @@ describe("Try again re-sends the same question", () => {
   });
 
   it("is disabled while another question is being answered", () => {
-    const retry = (busy: boolean) => turnHtml({ id: "1", question: "q", status: "failed", text: null }, busy).match(/<button[^>]*data-ask-retry[^>]*>/)?.[0] ?? "";
+    const retry = (busy: boolean) => turnHtml({ id: "1", question: "q", status: "failed", text: null, network: true }, busy).match(/<button[^>]*data-ask-retry[^>]*>/)?.[0] ?? "";
     expect(hasDisabled(retry(true))).toBe(true);
     expect(hasDisabled(retry(false))).toBe(false);
   });
@@ -118,7 +125,7 @@ describe("the empty state", () => {
     ]);
     (chips[1]!.props.onClick as () => void)();
     expect(onSend).toHaveBeenCalledWith(m["ask.panel.example.calls"]);
-    expect(renderToStaticMarkup(createElement(AskEmpty, { tr: en, customerInView: false, onSend }))).toContain(m["ask.panel.empty"]);
+    expect(renderToStaticMarkup(createElement(AskEmpty, { tr: en, customerInView: false, onSend }))).toContain(m["ask.panel.empty"].replaceAll("'", "&#x27;"));
   });
 
   it("asks about the customer in view when there is one, in Spanish for a Spanish reader", () => {
@@ -180,7 +187,7 @@ describe("the composer: Enter sends, Shift+Enter adds a line", () => {
 
   it("a question over 2000 characters is refused in words and cannot be sent (mutation: drop the length check -> FAILS)", () => {
     const html = composer({ value: "x".repeat(2001) });
-    expect(html).toContain("That question is too long. Keep it under 2000 characters.");
+    expect(html).toContain("That question is too long. Keep it to 2,000 characters or fewer.");
     expect(hasDisabled(sendButton(html))).toBe(true);
     expect(html).toContain('aria-invalid="true"');
   });
@@ -191,15 +198,60 @@ describe("the composer: Enter sends, Shift+Enter adds a line", () => {
   });
 });
 
-describe("askAnnouncement: what the polite live region reads", () => {
-  it("is the newest settled answer's text, and nothing while waiting", () => {
-    expect(askAnnouncement([], en)).toBe("");
-    expect(askAnnouncement([{ id: "1", question: "q", status: "waiting" }], en)).toBe("");
+describe("askAnnouncement: what the polite live region reads, for the turn last sent", () => {
+  it("is 'Looking that up.' while that turn is on its way, then its outcome in words", () => {
+    expect(askAnnouncement([], null, en)).toBe("");
+    expect(askAnnouncement([{ id: "1", question: "q", status: "waiting" }], "1", en)).toBe(m["ask.panel.waiting"]);
+    expect(askAnnouncement([{ id: "1", question: "q", status: "answer", text: "Busy day.", links: [] }], "1", en)).toBe("Busy day.");
+    expect(askAnnouncement([{ id: "1", question: "q", status: "refused", text: "Slow down." }], "1", en)).toBe("Slow down.");
+    expect(askAnnouncement([{ id: "1", question: "q", status: "failed", text: null, network: false }], "1", es)).toBe(m["ask.panel.failedServer.es"]);
+  });
+
+  it("re-sending an OLDER failed turn announces that turn, not the newest one (mutation: read the last turn -> FAILS)", () => {
     const turns: AskTurn[] = [
-      { id: "1", question: "q", status: "answer", text: "First.", links: [] },
-      { id: "2", question: "q", status: "refused", text: "Slow down." },
+      { id: "1", question: "q", status: "waiting" },
+      { id: "2", question: "q", status: "answer", text: "Second answer.", links: [] },
     ];
-    expect(askAnnouncement(turns, en)).toBe("Slow down.");
-    expect(askAnnouncement([...turns, { id: "3", question: "q", status: "failed", text: null }], en)).toBe(m["ask.panel.failed"]);
+    expect(askAnnouncement(turns, "1", en)).toBe(m["ask.panel.waiting"]);
+    const settled: AskTurn[] = [{ id: "1", question: "q", status: "answer", text: "First answer.", links: [] }, turns[1]!];
+    expect(askAnnouncement(settled, "1", en)).toBe("First answer.");
+  });
+});
+
+describe("AskTrigger: the topbar button", () => {
+  const html = (over: Partial<Parameters<typeof AskTrigger>[0]> = {}) =>
+    renderToStaticMarkup(createElement(AskTrigger, { tr: en, isMac: false, ...over }));
+
+  it("is not displayed below lg; icon only at lg, its word and its hint from xl (fix round 1, I-1)", () => {
+    const tag = html().match(/<button[^>]*>/)![0];
+    expect(tag).toMatch(/class="[^"]*\bhidden\b[^"]*\blg:inline-flex\b/);
+    expect(html()).toMatch(/<span class="hidden xl:inline">Ask<\/span>/);
+    expect(html()).toMatch(/<kbd class="[^"]*\bhidden\b[^"]*xl:inline/);
+  });
+
+  it("the hint is the whole Label role (Geist Mono 500, 10px, +0.14em, uppercase), in this machine's form", () => {
+    const kbd = html().match(/<kbd class="([^"]*)">([^<]*)<\/kbd>/)!;
+    for (const c of ["font-mono", "text-[10px]", "font-medium", "uppercase", "tracking-[0.14em]"]) expect(kbd[1]).toContain(c);
+    expect(kbd[2]).toBe(m["ask.panel.shortcut.other"]);
+    expect(html({ isMac: true })).toContain(m["ask.panel.shortcut.mac"]);
+  });
+
+  it("responsive={false} (the styleguide) shows every part", () => {
+    const tokens = [...html({ responsive: false }).matchAll(/class="([^"]*)"/g)].flatMap((x) => x[1]!.split(/\s+/));
+    expect(tokens.length).toBeGreaterThan(0);
+    expect(tokens).not.toContain("hidden");
+    expect(html().match(/class="([^"]*)"/g)!.join(" ")).toMatch(/(^|[\s"])hidden(\s|")/);
+  });
+
+  it("is labelled in the reader's language and carries it", () => {
+    expect(html({ tr: es })).toMatch(/aria-label="Preguntar"[^>]*lang="es"|lang="es"[^>]*aria-label="Preguntar"/);
+  });
+});
+
+describe("AskConversation after a 404 with nothing to show", () => {
+  it("says Ask is not available here instead of offering examples (fix round 1, M-6c)", () => {
+    const h = renderToStaticMarkup(createElement(AskConversation, { turns: [], tr: en, customerInView: false, busy: false, blocked: true, onSend: noop, onRetry: noop }));
+    expect(h).toContain("data-ask-unavailable");
+    expect(h).not.toContain("data-ask-example");
   });
 });

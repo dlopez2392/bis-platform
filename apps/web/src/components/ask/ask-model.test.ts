@@ -48,9 +48,11 @@ describe("trimHistory: what the server accepts, newest first", () => {
   it("keeps the newest 12 messages of a longer conversation (mutation: keep the oldest -> FAILS)", () => {
     const long = Array.from({ length: 15 }, (_, i) => (i % 2 === 0 ? user(`q${i}`) : assistant(`a${i}`)));
     const out = trimHistory(long);
-    expect(out.length).toBeLessThanOrEqual(ASK_MAX_MESSAGES);
+    // The newest 12 are q3's answer through q14; the leading answer (a3) is dropped, so 11 starting at q4.
+    expect(ASK_MAX_MESSAGES).toBe(12);
+    expect(out).toHaveLength(11);
+    expect(out[0]).toEqual(user("q4"));
     expect(out[out.length - 1]).toEqual(user("q14"));
-    expect(out[0]!.role).toBe("user");
     expect(parseAskBody({ messages: out })).not.toBeNull();
   });
 
@@ -83,7 +85,7 @@ describe("historyFor: earlier answered turns, then this turn's question", () => 
     const turns: AskTurn[] = [
       turn({ id: "1", status: "answer", text: "answer 1", links: [] }),
       turn({ id: "2", status: "refused", text: "slow down" }),
-      turn({ id: "3", status: "failed", text: null }),
+      turn({ id: "3", status: "failed", text: null, network: true }),
       turn({ id: "4", status: "waiting" }),
     ];
     expect(historyFor(turns, "4")).toEqual([user("question 1"), assistant("answer 1"), user("question 4")]);
@@ -155,6 +157,34 @@ describe("readAskReply: every response the route can give", () => {
     expect(out.status === "answer" && out.links.map((l) => l.label)).toEqual(["Open the calendar"]);
   });
 
+  // Fix round 1 (M-7): only the exact shapes lib/ask/links.ts builds, for this account.
+  it.each([
+    ["a parent step", `${BASE}/../${OTHER}/calendar`],
+    ["a dot-dot inside", `${BASE}/contacts/../calendar`],
+    ["a backslash", `${BASE}\\calendar`],
+    ["a double slash after the first character", `/dashboard//accounts/${ACCT}/calendar`],
+    ["a protocol-relative address", `//x.test${BASE}/calendar`],
+    ["a query", `${BASE}/calendar?x=1`],
+    ["a fragment", `${BASE}/calendar#top`],
+    ["a trailing slash", `${BASE}/calendar/`],
+    ["a page the server never links", `${BASE}/settings`],
+    ["the account root", BASE],
+    ["a customer that is not a uuid", `${BASE}/contacts/import`],
+    ["a customer's sub-page", `${BASE}/contacts/${CONTACT}/history`],
+    ["another account's customer", `/dashboard/accounts/${OTHER}/contacts/${CONTACT}`],
+  ])("drops %s (mutation: accept any same-account prefix -> FAILS)", (_name, href) => {
+    const body = JSON.stringify({ state: "answer", text: "ok", cards: [], links: [{ kind: "calendar", href, label: "X" }] });
+    const out = readAskReply(ACCT, 200, body);
+    expect(out.status === "answer" && out.links).toEqual([]);
+  });
+
+  it("keeps each shape the server does build", () => {
+    const hrefs = [`${BASE}/calendar`, `${BASE}/calls`, `${BASE}/tasks`, `${BASE}/contacts/${CONTACT}`];
+    const body = JSON.stringify({ state: "answer", text: "ok", cards: [], links: hrefs.map((href) => ({ kind: "calendar", href, label: "X" })) });
+    const out = readAskReply(ACCT, 200, body);
+    expect(out.status === "answer" && out.links.map((l) => l.href)).toEqual(hrefs);
+  });
+
   it("a refusal is the server's own words, including the 429 slow-down", () => {
     expect(readAskReply(ACCT, 200, JSON.stringify({ state: "refused", reason: "allowance", text: "Used up." })))
       .toEqual({ status: "refused", text: "Used up." });
@@ -163,16 +193,16 @@ describe("readAskReply: every response the route can give", () => {
   });
 
   it("a failed turn keeps the server's words; a 404 is 'not available' whatever the body", () => {
-    expect(readAskReply(ACCT, 200, JSON.stringify({ state: "failed", text: "Try again soon." }))).toEqual({ status: "failed", text: "Try again soon." });
+    expect(readAskReply(ACCT, 200, JSON.stringify({ state: "failed", text: "Try again soon." }))).toEqual({ status: "failed", text: "Try again soon.", network: false });
     expect(readAskReply(ACCT, 404, "")).toEqual({ status: "unavailable" });
   });
 
   it("anything else is a failure with no server words: a non-JSON body, a 400, a 500, an unknown state", () => {
-    expect(readAskReply(ACCT, 200, "<html>oops</html>")).toEqual({ status: "failed", text: null });
-    expect(readAskReply(ACCT, 400, "")).toEqual({ status: "failed", text: null });
-    expect(readAskReply(ACCT, 500, JSON.stringify({ state: "answer", text: "x", links: [] }))).toEqual({ status: "failed", text: null });
-    expect(readAskReply(ACCT, 200, JSON.stringify({ state: "mystery" }))).toEqual({ status: "failed", text: null });
-    expect(readAskReply(ACCT, 200, JSON.stringify({ state: "answer" }))).toEqual({ status: "failed", text: null });
+    expect(readAskReply(ACCT, 200, "<html>oops</html>")).toEqual({ status: "failed", text: null, network: false });
+    expect(readAskReply(ACCT, 400, "")).toEqual({ status: "failed", text: null, network: false });
+    expect(readAskReply(ACCT, 500, JSON.stringify({ state: "answer", text: "x", links: [] }))).toEqual({ status: "failed", text: null, network: false });
+    expect(readAskReply(ACCT, 200, JSON.stringify({ state: "mystery" }))).toEqual({ status: "failed", text: null, network: false });
+    expect(readAskReply(ACCT, 200, JSON.stringify({ state: "answer" }))).toEqual({ status: "failed", text: null, network: false });
   });
 });
 
@@ -194,7 +224,7 @@ describe("sendAsk: one POST to the account's route", () => {
   it("a network error is a failure, never a throw", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     expect(await sendAsk(ACCT, { messages: [user("Hi?")], pathname: BASE, contactId: null }, new AbortController().signal))
-      .toEqual({ status: "failed", text: null });
+      .toEqual({ status: "failed", text: null, network: true });
   });
 });
 
@@ -208,7 +238,7 @@ describe("askReducer: the conversation, in component state only", () => {
 
   it("Try again puts a failed turn back to waiting with the SAME question, and the body re-sends it (mutation: retry starts a new turn or drops the question -> FAILS)", () => {
     let s = askReducer([], { type: "ask", id: "1", question: "Who called yesterday?" });
-    s = askReducer(s, { type: "settle", id: "1", outcome: { status: "failed", text: null } });
+    s = askReducer(s, { type: "settle", id: "1", outcome: { status: "failed", text: null, network: true } });
     s = askReducer(s, { type: "retry", id: "1" });
     expect(s).toEqual([{ id: "1", question: "Who called yesterday?", status: "waiting" }]);
     expect(askBody(s, "1", `${BASE}/calls`, "").messages).toEqual([user("Who called yesterday?")]);

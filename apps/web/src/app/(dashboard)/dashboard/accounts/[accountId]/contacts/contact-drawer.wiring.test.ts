@@ -869,6 +869,15 @@ describe("ContactDrawer: closing gives focus back to the row (2026-10-28)", () =
     expect(rows.map((r) => r.focus.mock.calls.length)).toEqual([0, 1]);
     expect(event.preventDefault).toHaveBeenCalled();
   });
+
+  // Ask panel fix round 1 (M-1): the Ask shortcut opens over this drawer, and only over this one of the app's dialogs,
+  // because it finds the drawer by the attribute ask-shortcut.ts names.
+  it("SheetContent carries the attribute the Ask shortcut exempts (mutation: drop or rename it -> FAILS)", async () => {
+    const { CONTACT_DRAWER_ATTR } = await import("@/components/ask/ask-shortcut");
+    harness.openSheet = true;
+    renderToStaticMarkup(createElement(ContactDrawer, { accountId: "a1", row: null, onClose: () => {}, returnFocusRowId: null }));
+    expect(sheetContentProps.at(-1)).toHaveProperty([CONTACT_DRAWER_ATTR]);
+  });
 });
 
 /**
