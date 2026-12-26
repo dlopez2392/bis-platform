@@ -272,6 +272,18 @@ function getFramed(): boolean {
 function getServerFramed(): false {
   return false;
 }
+// The one request the server CAN place: `?chrome=bare` is asked for by a host
+// that draws its own header around a frame (the BIS website's Ask BIS panel),
+// so a bare page is drawn as framed from the first byte, with no header row.
+// Answering `false` there drew the brand row on the server and took it away
+// again at hydration, every time: the label and the whole log jumped up 40px
+// in front of the visitor, a layout shift of 0.05 inside the frame on every
+// load, whatever the stylesheets did. A bare address opened directly (nobody
+// is handed one) gets its header a moment later instead, when React learns
+// the truth, which is the cheaper way to be wrong.
+function getServerFramedBare(): true {
+  return true;
+}
 /** D-049's stored turns have no server-side answer either. */
 function getServerTurns(): null {
   return null;
@@ -360,7 +372,9 @@ export function ConciergeChat({
   // `window.parent` does nothing. The header row renders only once React
   // knows this page is actually framed; `closeChat` and the two effects
   // below keep their own `window.parent === window` guards untouched.
-  const framed = useSyncExternalStore(subscribeToNothing, getFramed, getServerFramed);
+  const framed = useSyncExternalStore(
+    subscribeToNothing, getFramed, bare ? getServerFramedBare : getServerFramed,
+  );
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages.length, pending]);
 

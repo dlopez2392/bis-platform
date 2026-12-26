@@ -440,6 +440,21 @@ describe("ConciergeChat AI label (S-47a)", () => {
     expect(html).toContain('<p class="bis-concierge-ai-label" data-ai-label="">Sofía · AI assistant</p>');
   });
 
+  // The page ALWAYS passes a brand element, so "no brand" above is not what a
+  // real bare page is. The server cannot see a frame, but a bare request comes
+  // from a host that draws its own header, so the first HTML has no header row:
+  // drawn and then removed at hydration, it moved the label and the log 40px
+  // (a 0.05 layout shift in the frame). MUTATION: give `useSyncExternalStore`
+  // the plain `getServerFramed` for a bare page too — this FAILS.
+  it("server-renders no header row for a bare page, brand or not", () => {
+    const html = renderToStaticMarkup(createElement(ConciergeChat, {
+      ...base, bare: true, brand: createElement("span", null, "Acme"), aiLabel: "Sofía · AI assistant",
+    }));
+    expect(html).not.toContain("bis-concierge-header");
+    expect(html).not.toContain("Acme");
+    expect(html).toContain('data-ai-label="">Sofía · AI assistant</p>');
+  });
+
   it("renders the label under a branded header too", () => {
     const html = renderToStaticMarkup(createElement(ConciergeChat, {
       ...base, brand: createElement("span", null, "Acme"), aiLabel: "Sofía · AI assistant",
