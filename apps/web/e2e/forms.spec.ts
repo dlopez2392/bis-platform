@@ -1,5 +1,4 @@
-import { test, expect, type Page } from "./fixtures/test";
-import type { Route } from "@playwright/test";
+import { test, expect, type Page, type Route } from "./fixtures/test";
 import { config as loadEnv } from "dotenv";
 import { serviceDb } from "@bis/db";
 import { readClientFixture, recordPage, e2eAuthor } from "./support";
