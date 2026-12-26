@@ -144,15 +144,35 @@ export function readClientFixture(): { accountId: string; companyName: string } 
  * excludes loading.tsx's skeleton layout, whose header is `data-record-skeleton-header`.
  * (work-queue.spec.ts scopes to <main> for the same streamed duplicate.)
  *
- * CONVENTION: any route with a loading.tsx must scope its spec locators to <main> (or, on the
- * contact record page, to this `recordPage(page)`), because the streamed reveal can leave a hidden
- * copy of the page outside <main>. Three instances so far: website.spec.ts, work-queue.spec.ts and
- * record-page.spec.ts. Leave portals page-wide: dialogs, popover options, menus and toasts render
- * outside <main> by design, and an absence check ("Page not found") is stricter page-wide.
+ * CONVENTION: any route with a loading.tsx must scope its spec locators to <main> (through
+ * `renderedPage(page)` below, or, on the contact record page, to this `recordPage(page)`), because
+ * the streamed reveal can leave a hidden copy of the page outside <main>. Three instances so far:
+ * website.spec.ts, work-queue.spec.ts and record-page.spec.ts. Leave portals page-wide: dialogs,
+ * popover options, menus and toasts render outside <main> by design, and an absence check ("Page
+ * not found") is stricter page-wide.
  */
 export const RECORD_PAGE = "main [data-record-layout]:has([data-record-header])";
 export function recordPage(page: Page) {
   return page.locator(RECORD_PAGE);
+}
+
+/**
+ * The rendered copy of a streamed dashboard route: what the person sees, never the copy React has
+ * parked (the CONVENTION above). Use it for every presence check and every action on a route with a
+ * loading.tsx, in place of `page`.
+ *
+ * Which locators the parked copy catches, measured on a page holding both copies: a CSS
+ * `page.locator(...)`, `getByText`, `getByLabel`, `getByPlaceholder` and `getByTestId` match hidden
+ * elements, so each resolves to 2 and a strict action or `toContainText` throws at once, with no
+ * retry. `getByRole` skips hidden elements and was never exposed. A count (`toHaveCount`) retries
+ * until the parked copy is gone, so it passes late, not wrongly.
+ *
+ * The parked copy exists only on a full load (`goto`, `reload`): a soft navigation delivers the page
+ * as data, with no parked markup. PR 425 met it on /dashboard/preferences (owner-line-setup.spec.ts,
+ * e2e-shard 2, commit 3aaeac5): `[data-owner-line-status]` resolved to 2, one in <main>, one outside.
+ */
+export function renderedPage(page: Page) {
+  return page.getByRole("main");
 }
 
 /**

@@ -6,7 +6,7 @@ import { clerkClient } from "@clerk/nextjs/server";
 import { serviceDb } from "@bis/db";
 import { signInWithTicket, setActiveOrganization } from "./fixtures/clerk-identities";
 import { m } from "../src/lib/messages";
-import { recordPage } from "./support";
+import { recordPage, renderedPage } from "./support";
 
 // Same two paths, same reason, as every other spec that talks to Supabase or
 // Clerk from the Playwright runner process rather than through a Next.js
@@ -151,7 +151,9 @@ test("a deep link meets the chooser, a reason returns it there, and the Owner re
   try {
     const page = await ownerCtx.newPage();
     await page.goto(`${base}/team#bis-access`);
-    const section = page.locator("section#bis-access");
+    // Through <main>: /team has a loading.tsx, and on this full load React can park a hidden copy of the page,
+    // this section included, outside it (support.ts's CONVENTION).
+    const section = renderedPage(page).locator("section#bis-access");
     const visitRow = section.locator("[data-bis-access-visit]").filter({ hasText: m["accessLog.reason.support"] });
     await expect(visitRow).toHaveCount(1);
     await expect(visitRow).toContainText("E2E Agency");

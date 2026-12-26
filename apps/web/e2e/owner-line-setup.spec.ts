@@ -1,7 +1,7 @@
 import { test, expect } from "./fixtures/test";
 import { config as loadEnv } from "dotenv";
 import { serviceDb, setClientAccess } from "@bis/db";
-import { readClientFixture } from "./support";
+import { readClientFixture, renderedPage } from "./support";
 
 // Same two paths, same reason, as every other spec that talks to Supabase
 // directly from the Playwright runner process rather than through a Next request.
@@ -26,6 +26,12 @@ loadEnv({ path: ".env.local" });
  *     entirely in that state.
  *   - "Say BIS, keep names private" (2026-11-09): the switch's record names a KIND of person, never a name — "the
  *     Owner" or "BIS" — which is what the design-review case asserts in the rendered record line.
+ *
+ * STREAMED ROUTES. /dashboard/preferences and /team each have a loading.tsx, so the card and the switch are read
+ * through `renderedPage(page)`, never `page` (support.ts's CONVENTION): on a full load React can park a hidden copy
+ * of the page outside <main>, and the card's `data-owner-line-card` and the switch's `data-owner-line-switch` are
+ * on both copies. PR 425 (commit 3aaeac5, e2e-shard 2) failed there once: `[data-owner-line-status]` resolved to
+ * 2 elements, the second outside <main>.
  *
  * `test.describe.serial`: each test depends on the one before it (the cell must be verified before a PIN can be
  * set; the PIN must be set before the switch matters; the switch must be ON before turning it OFF means anything),
@@ -98,7 +104,7 @@ test.describe.serial("owner line setup (F-032 S3)", () => {
 
     test("a cell gets a 6-digit call-in code with the business's number", async ({ page }) => {
       await page.goto("/dashboard/preferences");
-      const card = page.locator(`[data-owner-line-card="${accountId}"]`);
+      const card = renderedPage(page).locator(`[data-owner-line-card="${accountId}"]`);
       await expect(card).toBeVisible();
       await card.getByLabel("Your cell").fill("(956) 555-0142");
       await card.getByRole("button", { name: "Verify this cell" }).click();
@@ -113,7 +119,7 @@ test.describe.serial("owner line setup (F-032 S3)", () => {
       if (v.error || (v.data ?? []).length !== 1) throw new Error(`owner-line e2e: could not stand in for the call-in: ${v.error?.message ?? "no matching row"}`);
 
       await page.goto("/dashboard/preferences");
-      const card = page.locator(`[data-owner-line-card="${accountId}"]`);
+      const card = renderedPage(page).locator(`[data-owner-line-card="${accountId}"]`);
       await card.getByLabel("PIN (6 digits)").fill("123456");
       await card.getByRole("button", { name: "Save PIN" }).click();
       await expect(card.getByRole("alert")).toContainText("123456 is too easy");
@@ -129,13 +135,13 @@ test.describe.serial("owner line setup (F-032 S3)", () => {
 
     test("the switch reads Off, turning it on updates the card, and Preferences now reads Ready", async ({ page }) => {
       await page.goto(`/dashboard/accounts/${accountId}/team`);
-      const sw = page.locator("[data-owner-line-switch]");
+      const sw = renderedPage(page).locator("[data-owner-line-switch]");
       await expect(sw).toContainText("Off");
       await sw.getByRole("button", { name: "Turn on" }).click();
       await expect(sw).toContainText("On");
 
       await page.goto("/dashboard/preferences");
-      await expect(page.locator(`[data-owner-line-card="${accountId}"] [data-owner-line-status]`)).toContainText("Ready: call");
+      await expect(renderedPage(page).locator(`[data-owner-line-card="${accountId}"] [data-owner-line-status]`)).toContainText("Ready: call");
     });
   });
 
@@ -151,7 +157,7 @@ test.describe.serial("owner line setup (F-032 S3)", () => {
 
     test("the agency sees only a Turn off button while it is on; turning it off records 'Turned off by BIS' and offers no On control", async ({ page }) => {
       await page.goto(`/dashboard/accounts/${accountId}/team`);
-      const sw = page.locator("[data-owner-line-switch]");
+      const sw = renderedPage(page).locator("[data-owner-line-switch]");
       await expect(sw).toContainText("On");
       // While on, the agency's one affordance is Turn off — never a second, ON-shaped control sitting beside it.
       await expect(sw.getByRole("button", { name: "Turn on" })).toHaveCount(0);

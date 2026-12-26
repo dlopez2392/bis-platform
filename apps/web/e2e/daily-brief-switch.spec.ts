@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "./fixtures/test";
 import { config as loadEnv } from "dotenv";
 import { serviceDb, listMySubscriptions, unsubscribeFromBrief } from "@bis/db";
-import { readClientFixture } from "./support";
+import { readClientFixture, renderedPage } from "./support";
 
 // The Undo of ONE named toast. By the second Undo three or four toasts are stacked, and sonner re-lays the stack
 // while a new one slides in, so a pointer click on the front Undo was intercepted by its neighbour until the test
@@ -28,6 +28,13 @@ test.describe.configure({ timeout: 60_000 });
 let accountId = "";
 let userId = "";
 
+/**
+ * The business's row on the rendered page. /dashboard/preferences has a loading.tsx, so on a full load (`goto`,
+ * `reload`) React can park a hidden copy of the page outside <main>, and `data-daily-brief-row` is on both copies
+ * (support.ts's CONVENTION; owner-line-setup.spec.ts met it on this page in PR 425).
+ */
+const briefRow = (page: Page) => renderedPage(page).locator(`[data-daily-brief-row="${accountId}"]`);
+
 async function mySubs() {
   return (await listMySubscriptions(serviceDb(), userId)).filter((s) => s.accountId === accountId);
 }
@@ -52,7 +59,7 @@ test.describe.serial("daily brief switch (F-082 PR 4)", () => {
 
   test("a row for the business, off to start; on says when it comes; off removes the subscription; Undo brings each back", async ({ page }) => {
     await page.goto("/dashboard/preferences");
-    const row = page.locator(`[data-daily-brief-row="${accountId}"]`);
+    const row = briefRow(page);
     const sw = row.getByRole("switch");
     await expect(row).toBeVisible();
     await expect(sw).toHaveAttribute("aria-checked", "false");
@@ -81,12 +88,12 @@ test.describe.serial("daily brief switch (F-082 PR 4)", () => {
 
     // The choice survives a reload (the server is the source of truth, not the optimistic state).
     await page.reload();
-    await expect(page.locator(`[data-daily-brief-row="${accountId}"]`).getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    await expect(briefRow(page).getByRole("switch")).toHaveAttribute("aria-checked", "true");
   });
 
   test("the switch is reachable and operable by keyboard", async ({ page }) => {
     await page.goto("/dashboard/preferences");
-    const sw = page.locator(`[data-daily-brief-row="${accountId}"]`).getByRole("switch");
+    const sw = briefRow(page).getByRole("switch");
     await sw.focus();
     await expect(sw).toBeFocused();
     await page.keyboard.press("Space");
