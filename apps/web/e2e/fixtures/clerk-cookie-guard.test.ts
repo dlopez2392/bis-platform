@@ -29,7 +29,9 @@ const write = (v: string) => {
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 
 const PAST = "Thu, 01 Jan 1970 00:00:00 GMT";
-const FUTURE = "Fri, 01 Oct 2027 00:00:00 GMT";
+// A year from whenever this runs, never a fixed date: the guard reads `expires <= now` as a deletion, so a
+// literal date here turns every `set()` below into a deletion on the day it passes (it was 2027-10-01).
+const FUTURE = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
 const del = (name: string, extra = "; path=/") => `${name}=; expires=${PAST}${extra}`;
 const set = (name: string, value: string, extra = "; path=/") => `${name}=${value}; expires=${FUTURE}${extra}`;
 
