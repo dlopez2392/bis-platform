@@ -8985,6 +8985,17 @@ export const m = {
   "aiAppsUse.business.readError.es": "No pudimos leer este negocio. Vuelva a cargar la página para intentarlo de nuevo.",
   "aiAppsUse.loadError": "We couldn't load this card right now. Reload the page to try again.",
   "aiAppsUse.loadError.es": "No pudimos cargar esta tarjeta en este momento. Vuelva a cargar la página para intentarlo de nuevo.",
+  // The Ask panel's link buttons (task 3): built by the server from what the tools returned, never written by the model.
+  "ask.link.calendar": "Open the calendar",
+  "ask.link.calendar.es": "Abrir el calendario",
+  "ask.link.calls": "Open your calls",
+  "ask.link.calls.es": "Abrir sus llamadas",
+  "ask.link.todo": "Open your To do list",
+  "ask.link.todo.es": "Abrir sus pendientes",
+  "ask.link.contact": "Open {name}",
+  "ask.link.contact.es": "Abrir la ficha de {name}",
+  "ask.link.contactUnnamed": "Open this customer",
+  "ask.link.contactUnnamed.es": "Abrir esta ficha",
 } as const;
 
 export type MessageKey = keyof typeof m;
