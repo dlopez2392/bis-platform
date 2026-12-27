@@ -182,6 +182,9 @@ export type Database = {
       account_ai_settings: {
         Row: {
           account_id: string
+          ask_budget_cents: number
+          ask_month_key: string | null
+          ask_month_spend_microusd: number
           day_key: string | null
           enabled: boolean
           month_key: string | null
@@ -193,6 +196,9 @@ export type Database = {
         }
         Insert: {
           account_id: string
+          ask_budget_cents?: number
+          ask_month_key?: string | null
+          ask_month_spend_microusd?: number
           day_key?: string | null
           enabled?: boolean
           month_key?: string | null
@@ -204,6 +210,9 @@ export type Database = {
         }
         Update: {
           account_id?: string
+          ask_budget_cents?: number
+          ask_month_key?: string | null
+          ask_month_spend_microusd?: number
           day_key?: string | null
           enabled?: boolean
           month_key?: string | null
@@ -733,6 +742,35 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "alert_phone_verifications_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ask_turns: {
+        Row: {
+          account_id: string
+          created_at: string
+          id: number
+          user_id: string
+        }
+        Insert: {
+          account_id: string
+          created_at?: string
+          id?: never
+          user_id: string
+        }
+        Update: {
+          account_id?: string
+          created_at?: string
+          id?: never
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ask_turns_account_id_fkey"
             columns: ["account_id"]
             isOneToOne: false
             referencedRelation: "accounts"
@@ -5294,6 +5332,10 @@ export type Database = {
           prior_id: string
           prior_method: string
         }[]
+      }
+      ask_turn_claim: {
+        Args: { p_account: string; p_month: string; p_user: string }
+        Returns: string
       }
       claim_calendar_feed_fetch: {
         Args: { p_max: number; p_token_hash: string; p_window_seconds: number }

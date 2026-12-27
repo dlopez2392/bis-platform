@@ -160,6 +160,12 @@ export const ACCOUNT_OWNED_TABLES = [
  * one call, and both its FKs cascade (call_id and account_id). `calls` is on the list, so each row leaves with
  * its call; `call-usage-schema.test.ts` proves both cascades. Listing it would also make every teardown and
  * demo re-seed throw on a database where 0116 is not applied yet.
+ *
+ * `ask_turns` (migration ask_panel) is off this list for call_usage's reason and consent_events' one: a row is
+ * derived rate-limit state (who asked when; a person's turns older than 24 hours are deleted only on that
+ * person's next claim, so they can stand longer), and `service_role` holds SELECT only on it
+ * (ask_turn_claim is its only writer), so a listed delete would throw 42501 on every teardown. Its
+ * `account_id … on delete cascade` carries it away with the account row; `ask-panel.test.ts` proves the cascade.
  */
 
 /**

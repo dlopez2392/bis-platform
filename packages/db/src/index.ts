@@ -430,6 +430,10 @@ export {
   aiGateCheck, recordAiLedger, getAiSettings, countAiSkipsSince, firstOverBudgetSince, setAccountAiSettings, setGlobalAiEnabled,
   type AiFeature, type AiOutcome, type AiGate, type AiLedgerEntry, type AiSettingsRead,
 } from "./ai-gateway";
+// The Ask panel's per-person limit and its own allowance (migration ask_panel). See ./ask-panel.ts.
+export {
+  ASK_TURNS_PER_10_MIN, ASK_TURNS_PER_DAY, DEFAULT_ASK_BUDGET_CENTS, claimAskTurn, type AskClaim,
+} from "./ask-panel";
 // 0116: one call's OpenAI token use and estimated cost, recorded once per call. See ./call-usage.ts.
 export { recordCallUsage, type CallUsageInput } from "./call-usage";
 // Item 8a-2: the record page's AI paragraph cache (0087). See ./record-summaries.ts.

@@ -78,12 +78,12 @@ describe("0086: the tables (spec 3.3)", () => {
       await expect(ins("call_card", "maybe")).rejects.toMatchObject({ code: "23514", constraint: "ai_ledger_outcome_check" });
     }));
 
-  it("web_chat (web_chat_ledger migration): the check admits exactly the five features, and a web_chat row adds to the month's spend but never to today's record summaries (mutations: leave web_chat out of the check -> 23514 -> FAILS; count every feature toward the daily cap -> FAILS)", () =>
+  it("web_chat (web_chat_ledger migration): the check admits exactly the six features (ask_panel since the ask_panel migration), and a web_chat row adds to the month's spend but never to today's record summaries (mutations: leave web_chat out of the check -> 23514 -> FAILS; count every feature toward the daily cap -> FAILS)", () =>
     withRollback(async (c) => {
       const { rows: [def] } = await c.query<{ d: string }>(
         "select pg_get_constraintdef(oid) as d from pg_constraint where conrelid = 'public.ai_ledger'::regclass and conname = 'ai_ledger_feature_check'");
-      for (const f of ["call_summary", "call_proposals", "call_card", "record_summary", "web_chat"]) expect(def!.d).toContain(`'${f}'::text`);
-      expect(def!.d.match(/'[a-z_]+'::text/g)).toHaveLength(5);
+      for (const f of ["call_summary", "call_proposals", "call_card", "record_summary", "web_chat", "ask_panel"]) expect(def!.d).toContain(`'${f}'::text`);
+      expect(def!.d.match(/'[a-z_]+'::text/g)).toHaveLength(6);
       const acct = await seed(c);
       await record(c, acct, { feature: "web_chat", cost: 40 });
       await record(c, acct, { feature: "web_chat", cost: 2 });
