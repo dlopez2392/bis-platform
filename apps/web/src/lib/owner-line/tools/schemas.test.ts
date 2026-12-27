@@ -3,7 +3,8 @@
 // tools moved onto the belt (lib/tools), one JSON.stringify per tool, so a change of a character, a key's order or an
 // array's order in what the owner-line session sends OpenAI fails here. F-023 PR 5 appended a fourth entry,
 // lookup_customer, written from the owner-line plan's Task 17 text (docs/superpowers/plans/2026-11-09-owner-line.md),
-// not captured from the code; the first three are untouched.
+// not captured from the code. 2026-12-27: calls_and_messages gained its hungUp sentence (owner decision); every other
+// word is as captured.
 import { describe, it, expect } from "vitest";
 import { OWNER_TOOL_SCHEMAS } from "./schemas";
 import { buildOwnerLineSessionConfig } from "../session-config";

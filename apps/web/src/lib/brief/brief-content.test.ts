@@ -18,7 +18,7 @@ const appointments = (rows: ReturnType<typeof appt>[], more = 0, moreBooked = mo
     bookedCount: rows.filter((r) => r.statusCode === "booked").length + moreBooked }
 );
 const calls = (count: number): CallsAndMessagesResult => (
-  { ok: true, range, count, spam: 7, more: 0, calls: [] }
+  { ok: true, range, count, spam: 7, hungUp: 4, more: 0, calls: [] }
 );
 const todos = (n: number, count = n): NeedsAttentionResult => ({
   ok: true, count, more: Math.max(0, count - n),

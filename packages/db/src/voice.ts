@@ -1266,6 +1266,48 @@ export async function listCallStartsByOutcomeBetween(
   }
 }
 
+/**
+ * How many calls in `[fromIso, toIso)` ended with the caller hanging up before anyone helped them.
+ *
+ * `outcome = 'abandoned'` alone does not say that: it is the column's default while a call is still going, it is what
+ * a call handed to a person keeps until that conversation ends, and it is what a caller who only cancelled or asked
+ * about an appointment gets. finishCall decides the real thing once, when the call closes, and records it on the
+ * call's automation_log row (`call:<id>`, skipped, with `reason`); a failed transfer has its own reason. So this
+ * counts those rows for the abandoned calls of the range. A call whose log row was never written is not counted.
+ *
+ * `reason` is the caller's (the web app's REASONS.callerHungUp), like `outcomes` above: this layer owns no wording.
+ * Owner-line calls and `excludeCallers` are left out as in listCallStartsByOutcomeBetween.
+ */
+export async function countHungUpCalls(
+  db: SupabaseClient, accountId: string, fromIso: string, toIso: string, reason: string,
+  opts: { pageSize?: number; excludeCallers?: readonly string[] } = {},
+): Promise<number> {
+  // One page's ids travel in the next request's URL, so a page is small on purpose.
+  const pageSize = opts.pageSize ?? 100;
+  const exclude = excludeCallersFilter(opts.excludeCallers ?? []);
+  let total = 0;
+  let lastId: string | undefined;
+  for (;;) {
+    let query = db.from("calls").select("id")
+      .eq("account_id", accountId).eq("outcome", "abandoned")
+      .gte("started_at", fromIso).lt("started_at", toIso)
+      .is("owner_line_user_id", null)
+      .order("id", { ascending: true });
+    if (exclude) query = query.or(exclude);
+    if (lastId !== undefined) query = query.gt("id", lastId);
+    const { data, error } = await query.limit(pageSize);
+    if (error) throw new Error(`countHungUpCalls calls failed: ${error.message}`);
+    const ids = ((data ?? []) as { id: string }[]).map((x) => x.id);
+    if (ids.length === 0) return total;
+    const log = await db.from("automation_log").select("subject_key")
+      .eq("account_id", accountId).eq("source", "voice").eq("status", "skipped").eq("reason", reason)
+      .in("subject_key", ids.map((id) => `call:${id}`));
+    if (log.error) throw new Error(`countHungUpCalls log failed: ${log.error.message}`);
+    total += (log.data ?? []).length;
+    lastId = ids[ids.length - 1]!;
+  }
+}
+
 export async function listPhoneNumbersForAccount(
   db: SupabaseClient, accountId: string,
 ): Promise<PhoneNumberRow[]> {

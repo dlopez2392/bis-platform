@@ -25,6 +25,11 @@ describe("askSystemPrompt", () => {
     expect(p).not.toContain("puedes");
   });
 
+  it("hang-ups are said in a sentence of their own, in both languages", () => {
+    expect(askSystemPrompt({ ...base, locale: "en" })).toContain("hung up before leaving anything");
+    expect(askSystemPrompt({ ...base, locale: "es" })).toContain("colgó antes de dejar algún dato");
+  });
+
   it("the page's customer is named with its id, and without one there is no such line", () => {
     const with_ = askSystemPrompt({ ...base, locale: "en", pageContact: { id: "id-123", name: "Ana Ruiz" } });
     expect(with_).toContain("Ana Ruiz");

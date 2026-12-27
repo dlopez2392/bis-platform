@@ -38,7 +38,7 @@ const sub = (i: number, over: Partial<DueBriefSubscription> = {}): DueBriefSubsc
 const busy = () => {
   read.appointments.mockResolvedValue({ ok: true, range: { first: "2027-03-10", last: "2027-03-10" }, count: 1, truncated: false, more: 0, bookedCount: 1,
     appointments: [{ when: "10:00 AM", customer: "Ana Lopez", meetingType: null, status: "Booked", statusCode: "booked" }] });
-  read.callsAndMessages.mockResolvedValue({ ok: true, range: { first: "2027-03-09", last: "2027-03-09" }, count: 0, spam: 0, more: 0, calls: [] });
+  read.callsAndMessages.mockResolvedValue({ ok: true, range: { first: "2027-03-09", last: "2027-03-09" }, count: 0, spam: 0, hungUp: 0, more: 0, calls: [] });
   read.needsAttention.mockResolvedValue({ ok: true, count: 0, more: 0, items: [] });
   leads.listLeadInstantsBetween.mockResolvedValue([]);
   db.listAccountWork.mockResolvedValue([]);

@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   assignPhoneNumber, startCallRow, finishCallRow, countCallsSince, countCallsByCallerSince, countAnsweredCallsSince,
-  listCallStartsByOutcomeBetween, listCalls,
+  listCallStartsByOutcomeBetween, countHungUpCalls, recordAutomationLog, listCalls,
   readMyOwnerLineEnrollment, startOwnerLineVerification, attemptOwnerLineVerify, setOwnerLinePin, removeOwnerLinePin,
   removeOwnerLineEnrollment, ownerLineAnswerLookup, attemptOwnerLinePin, ownerLineSessionCheck, noteOwnerLineCall,
   readOwnerLineCallLog, readOwnerLineSwitch, setOwnerLineSwitch, OWNER_LINE_MAX_CALLS_PER_DAY,
@@ -54,6 +54,32 @@ describe("owner-line calls are not customer calls (F-032 §6, SC-9, owner ruling
         (await listCallStartsByOutcomeBetween(db, accountId, ["booked", "lead", "message", "transferred"], FROM, TO)).length,
         (await listCallStartsByOutcomeBetween(db, accountId, ["abandoned"], FROM, TO)).length,
       ]).toEqual([1, 1]);
+    }));
+
+  it("countHungUpCalls: only a call finishCall logged as a hang-up, over every page (mutation: count every abandoned call, drop the reason, the owner-line filter or excludeCallers, or stop after one page -> FAILS)", () =>
+    withTestAccount(async (db, accountId) => {
+      const HUNG_UP = "hung up", AGENCY = "+19565550999";
+      const num = await assignPhoneNumber(db, accountId, { e164: testPhoneNumber() }, "user_test");
+      // `reason` null: no log row at all, as while a call is still going. "" is a call she helped with (logged sent).
+      const seed = async (reason: string | null, over: { from?: string; owner?: boolean; live?: boolean; outcome?: "abandoned" | "lead" } = {}) => {
+        const r = await startCallRow(db, accountId, { phoneNumberId: num.id, callerE164: over.from ?? "+19565550178",
+          ...(over.owner ? { ownerLineUserId: randomUUID() } : {}) });
+        if (!over.live) await finishCallRow(db, accountId, r.id, { endedAt: new Date(), durationSecs: 60, turnCount: 2, transcript: [],
+          summary: "", language: "en", outcome: over.outcome ?? "abandoned" });
+        if (reason !== null) await recordAutomationLog(db, { accountId, source: "voice", channel: "ai", contactId: null,
+          subjectKey: `call:${r.id}`, status: reason ? "skipped" : "sent", reason });
+      };
+      await seed(HUNG_UP); await seed(HUNG_UP); await seed(HUNG_UP);   // the three to count
+      await seed("");                                                  // cancelled a booking: helped
+      await seed("nobody answered the transfer");                      // asked for a person
+      await seed(null, { live: true });                                // on the line now
+      await seed(HUNG_UP, { from: AGENCY });                           // the agency's own phone
+      await seed(HUNG_UP, { owner: true });                            // the owner line
+      await seed("", { outcome: "lead" });
+      for (const pageSize of [1, 2, 100]) {
+        expect(await countHungUpCalls(db, accountId, FROM, TO, HUNG_UP, { pageSize, excludeCallers: [AGENCY] }), `page ${pageSize}`).toBe(3);
+      }
+      expect(await countHungUpCalls(db, accountId, FROM, "2000-01-02T00:00:00.000Z", HUNG_UP)).toBe(0);
     }));
 
   it("the setup wizard's answered count ignores it (mutation: drop it from countAnsweredCallsSince -> 2, FAILS)", () =>

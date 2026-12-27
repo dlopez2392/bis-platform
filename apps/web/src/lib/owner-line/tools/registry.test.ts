@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const r = vi.hoisted(() => ({ calls: vi.fn(), reasons: vi.fn(), agenda: vi.fn(), work: vi.fn(), answered: vi.fn(), spam: vi.fn(), names: vi.fn(),
+const r = vi.hoisted(() => ({ calls: vi.fn(), reasons: vi.fn(), agenda: vi.fn(), work: vi.fn(), answered: vi.fn(), spam: vi.fn(), hungUp: vi.fn(), names: vi.fn(),
   search: vi.fn(), upcoming: vi.fn(), history: vi.fn() }));
 // The real module under the four readers: callbackTaskTitle's own module (call-card) reads @bis/db's constants.
 vi.mock("@bis/db", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  listCalls: r.calls, listCallReasons: r.reasons, listAgendaBookings: r.agenda, listAccountWork: r.work,
+  listCalls: r.calls, listCallReasons: r.reasons, countHungUpCalls: r.hungUp, listAgendaBookings: r.agenda, listAccountWork: r.work,
   // lookup_customer (F-023 PR 5, owner-line plan Task 17): the read lives in lib/tools/staff/read.ts and imports these
   // from @bis/db, so this factory still intercepts it.
   searchContacts: r.search, listContactUpcomingBookings: r.upcoming, listContactBookings: r.history,
@@ -52,6 +52,7 @@ beforeEach(() => {
   // the described rows (2) can be told apart from the tile's (3).
   r.answered.mockResolvedValue(["2026-11-09T20:14:00.000Z", "2026-11-09T19:00:00.000Z", "2026-11-09T17:00:00.000Z"]);
   r.spam.mockResolvedValue(["2026-11-09T20:30:00.000Z"]);
+  r.hungUp.mockResolvedValue(2);
   r.reasons.mockResolvedValue(new Map([["c3", "Roof leak over the kitchen"]]));
   r.work.mockResolvedValue([
     { id: "task:t1", source: "task", accountId: A, contactId: "k1", title: CALLBACK_TITLE, dueAt: null, occurredAt: "x", callId: "c3" },
@@ -116,10 +117,16 @@ describe("the owner tools (F-032 §5)", () => {
 
   it("Q-E: the count is the 'Calls answered' tile's; spam is said apart; each described call has its outcome in words; owner-line, handset and spam calls are not described (mutation: count the described rows instead of the tile's read -> 2, FAILS)", async () => {
     const out = await runOwnerTool(ctx(), "calls_and_messages", { range: "today" });
-    expect(out).toEqual({ ok: true, range: { first: "2026-11-09", last: "2026-11-09" }, count: 3, spam: 1, more: 1, calls: [
+    expect(out).toEqual({ ok: true, range: { first: "2026-11-09", last: "2026-11-09" }, count: 3, spam: 1, hungUp: 2, more: 1, calls: [
       { when: "2:14 PM", caller: "Maria López", outcome: "left their details", reason: "Roof leak over the kitchen", needsCallback: true },
       { when: "1:00 PM", caller: "a new caller", outcome: "left a message", reason: null, needsCallback: false },
     ] });
+  });
+
+  it("hang-ups are counted apart, by the reason finishCall records for a true hang-up, never the agency's own phones (mutation: REASONS.transferNoAnswer, or drop excludeCallers -> FAILS)", async () => {
+    await runOwnerTool(ctx(), "calls_and_messages", { range: "today" });
+    expect(r.hungUp).toHaveBeenCalledWith(DB, A, "2026-11-09T06:00:00.000Z", "2026-11-10T06:00:00.000Z",
+      "The caller hung up before anyone could help", { excludeCallers: ["+19565550999"] });
   });
 
   it("the reasons are read for the spoken calls only, never more than 20 ids (mutation: pass every id -> FAILS)", async () => {

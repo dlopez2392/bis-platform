@@ -14,10 +14,11 @@ refuseProduction(process.env, "lib/owner-line/tools/read.live.test.ts");
 
 import {
   serviceDb, createAccount, createContact, getOrCreateCalendar, createBooking, ensureCallbackTask, deleteAccountCascade,
-  setOwnerLineSwitch, withAuthor,
+  setOwnerLineSwitch, withAuthor, recordAutomationLog,
 } from "@bis/db";
 import { dayKeyInZone } from "@/lib/booking/availability";
 import { callbackTaskTitle } from "@/lib/voice/call-card";
+import { REASONS } from "@/lib/automations/hold-or-send";
 import { m } from "@/lib/messages";
 import { runOwnerTool } from "./registry";
 import { ownerLineReadClient } from "../reader";
@@ -108,6 +109,13 @@ describe.skipIf(!SECRET)("owner tools see exactly what the role sees, on the dia
     await customer(A, A.people.tech!.id, 0, SHARED_PHONE);
     await customer(A, null, 2, A_SECOND_PHONE);
     await customer(B, null, 0, SHARED_PHONE, B_ONLY, "message");
+    // Hang-ups as finishCall leaves them (the call row and its log row): one in A, two in B.
+    for (const a of [A, B, B]) {
+      const c = await must<{ id: string }>(db.from("calls").insert({ account_id: a.id, phone_number_id: a.phoneId, caller_e164: "+19565550188",
+        outcome: "abandoned", ended_at: new Date().toISOString() }).select("id").single(), "hang-up");
+      await recordAutomationLog(db, { accountId: a.id, source: "voice", channel: "ai", contactId: null, subjectKey: `call:${c.id}`,
+        status: "skipped", reason: REASONS.callerHungUp });
+    }
     // lookup_customer (owner-line plan Task 17): a customer who EXISTS in A, unassigned, with no call, booking or To
     // do (so no other tool's count moves), and one who exists only in B. Each must be answered like no one at all
     // where this person cannot see them.
@@ -129,7 +137,7 @@ describe.skipIf(!SECRET)("owner tools see exactly what the role sees, on the dia
     accountId: asAccount.id, userId: who.id, role, clerkUserId: who.sub, clerkOrgId: asAccount.org,
     firstName: null, actorName: null, locale: "en", timezone: ZONE,
   });
-  type Out = { ok: boolean; count?: number; error?: string; calls?: { outcome: string }[]; items?: { what: string }[];
+  type Out = { ok: boolean; count?: number; hungUp?: number; error?: string; calls?: { outcome: string }[]; items?: { what: string }[];
     matches?: { name: string | null; phone: string }[] };
   const run = (s: OwnerLineSession, tool: string, args: Record<string, unknown>) => runOwnerTool({
     session: s, now: () => new Date(), recheck: recheckOwnerSession, client: (x, n) => ownerLineReadClient(x, n),
@@ -176,6 +184,11 @@ describe.skipIf(!SECRET)("owner tools see exactly what the role sees, on the dia
       expect(out.calls, "listed calls").toHaveLength(1);
       expect(out.calls![0]!.outcome).toBe(B_OUTCOME_WORDS);
     }
+  });
+  it("hang-ups: the Owner and Staff of A read A's one, the Owner of B B's two (mutation: drop account_id from both reads of countHungUpCalls -> FAILS on the service path)", async () => {
+    const seen = async (s: OwnerLineSession) => (await run(s, "calls_and_messages", range())).hungUp;
+    expect([await seen(session(A, A.people.owner!, "owner")), await seen(session(A, A.people.staff!, "staff")),
+      await seen(session(B, B.people.owner!, "owner"))]).toEqual([1, 1, 2]);
   });
   it.each(TOOLS)("A's Owner naming business B, %s: the live re-check refuses before any read (not a member of B)", async (tool) => {
     expect(await run(session(A, A.people.owner!, "owner", B), tool, args(tool))).toEqual({ ok: false, error: "couldnt_read" });
