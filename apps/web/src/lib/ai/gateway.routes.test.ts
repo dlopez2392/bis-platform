@@ -42,6 +42,8 @@ function scripted(...steps: Step[]) {
   }) as unknown as typeof fetch & { mock: { calls: unknown[] } };
   return { fetchImpl, bodies, raw };
 }
+/** The tasks that skip the shared gate: the web chat, and the Ask panel (its own gate is claimAskTurn). */
+const UNGATED: readonly AiTask[] = ["web_chat", "ask_panel"];
 const ledgerOf = (calls: { fn: string; args: Record<string, unknown> }[]) => calls.filter((c) => c.fn === "ai_ledger_record").map((c) => c.args);
 const withFallback = (task: AiTask = "call_summary", primary: TaskRoute["primary"] = { model: "gpt-4o-mini", params: {} }): void => {
   swapped.routes[task] = { feature: task, gated: task !== "web_chat", primary, fallback: { model: "test-fallback", params: { maxOutput: { field: "max_completion_tokens", tokens: 77 } } } };
@@ -66,6 +68,7 @@ describe("the task table's requests, byte for byte (model switch PR 2: the inter
     call_card: { model: "gpt-6-luna", messages: MESSAGES, response_format: { type: "json_object" }, max_completion_tokens: 300, reasoning_effort: "none" },
     call_proposals: { model: "gpt-6-luna", messages: MESSAGES, response_format: { type: "json_object" }, max_completion_tokens: 2000, reasoning_effort: "none" },
     record_summary: { model: "gpt-6-luna", messages: MESSAGES, max_completion_tokens: 400, reasoning_effort: "none" },
+    ask_panel: { model: "gpt-6.1-terra", messages: MESSAGES, max_completion_tokens: 700, reasoning_effort: "none" },
   };
   // The body each internal task sent before the switch, which is now its fallback's; the web chat's is the luna
   // body it sent before PR 2b moved it to terra (gpt-4o-mini is shut down 2027-01-14).
@@ -75,6 +78,7 @@ describe("the task table's requests, byte for byte (model switch PR 2: the inter
     call_card: { model: "gpt-4o-mini", messages: MESSAGES, response_format: { type: "json_object" }, max_tokens: 300 },
     call_proposals: { model: "gpt-4o-mini", messages: MESSAGES, response_format: { type: "json_object" }, max_tokens: 2000 },
     record_summary: { model: "gpt-4o-mini", messages: MESSAGES, max_tokens: 400 },
+    ask_panel: { model: "gpt-6-luna", messages: MESSAGES, max_completion_tokens: 700, reasoning_effort: "none" },
   };
   it.each(AI_TASK_NAMES)("%s's primary sends exactly its body (mutations: any row's model, cap field, cap, effort or JSON mode changed -> FAILS)", async (task) => {
     const { fetchImpl, raw } = scripted(ok());
@@ -85,7 +89,7 @@ describe("the task table's requests, byte for byte (model switch PR 2: the inter
     const { fetchImpl, raw } = scripted(new Response("{}", { status: 503 }), ok());
     const r = await aiComplete(openGateDb().db, base({ task, fetchImpl }));
     expect(raw).toEqual([JSON.stringify(primary[task]), JSON.stringify(fallback[task])]);
-    expect(r).toMatchObject({ ok: true, model: task === "web_chat" ? "gpt-6-luna" : "gpt-4o-mini" });
+    expect(r).toMatchObject({ ok: true, model: task === "web_chat" || task === "ask_panel" ? "gpt-6-luna" : "gpt-4o-mini" });
   });
 });
 
@@ -243,8 +247,8 @@ describe("the web chat task: tools, its ledger row, and no gate", () => {
     expect(ledgerOf(calls).map((a) => [a.p_feature, a.p_outcome])).toEqual([["web_chat", "ok"]]);
   });
 
-  it("the table: every task names its ledger feature, and only the web chat is ungated (mutation: gated: false on any other row -> FAILS)", () => {
-    expect(AI_TASK_NAMES.map((t) => [t, AI_TASKS[t].feature, AI_TASKS[t].gated])).toEqual(AI_TASK_NAMES.map((t) => [t, t, t !== "web_chat"]));
+  it("the table: every task names its ledger feature, and only the web chat and the Ask panel are ungated (mutation: gated: false on any other row, or gated: true on these -> FAILS)", () => {
+    expect(AI_TASK_NAMES.map((t) => [t, AI_TASKS[t].feature, AI_TASKS[t].gated])).toEqual(AI_TASK_NAMES.map((t) => [t, t, !UNGATED.includes(t)]));
   });
 
   it("the kill switch (AI_GATEWAY_OFF=1) still refuses it, with no row", async () => {
@@ -256,7 +260,7 @@ describe("the web chat task: tools, its ledger row, and no gate", () => {
     expect(calls).toEqual([]);
   });
 
-  const gated = AI_TASK_NAMES.filter((t) => t !== "web_chat").flatMap((t) => closedGates.map(([name, over]) => [t, name, over] as const));
+  const gated = AI_TASK_NAMES.filter((t) => !UNGATED.includes(t)).flatMap((t) => closedGates.map(([name, over]) => [t, name, over] as const));
   it.each(gated)("%s, %s: every gated task still gets every gate (mutation: skip the gate for every task -> FAILS)", async (task, _name, over) => {
     const { fetchImpl } = scripted(ok());
     expect((await aiComplete(openGateDb(over).db, base({ task, fetchImpl }))).ok).toBe(false);
@@ -265,7 +269,7 @@ describe("the web chat task: tools, its ledger row, and no gate", () => {
 
   it("aiOverheadMs: the ledger write's bound for every task, plus the gate's for every gated one (the web chat is ungated; mutations: drop either part -> FAILS)", () => {
     expect(AI_TASK_NAMES.map((t) => [t, aiOverheadMs(t)]))
-      .toEqual(AI_TASK_NAMES.map((t) => [t, (t === "web_chat" ? 0 : GATE_TIMEOUT_MS) + LEDGER_TIMEOUT_MS]));
+      .toEqual(AI_TASK_NAMES.map((t) => [t, (UNGATED.includes(t) ? 0 : GATE_TIMEOUT_MS) + LEDGER_TIMEOUT_MS]));
   });
 
   it("sends tools, a tool exchange in the wire shape and tool_choice; a tool call with null content is an answer of \"\"", async () => {

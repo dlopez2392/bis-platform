@@ -165,14 +165,20 @@ export type LookupCustomerResult =
   | { ok: true; count: number;
       matches: { name: string | null; phone: string | null; lastVisit: string | null; nextVisit: string | null; openTodos: number }[] };
 
+/** What the lookup finds, before lookup_customer drops the id (the Ask panel's variant keeps it, for its links). */
+export type FoundCustomer = LookupMatch & { id: string };
+type LookupMatch = Extract<LookupCustomerResult, { ok: true }>["matches"][number];
+export type FindCustomersResult = { ok: false; error: "bad_term" } | { ok: true; count: number; matches: FoundCustomer[] };
+
 /**
- * lookup_customer (spec §5; owner-line plan Task 17): up to three customers by name or phone, each as five fields and
- * nothing else. The search is the app's own (searchContacts, the ⌘K box's), on the context's client, so who can be
- * found is the client's scope: RLS under the token path, the account under F2. Finding no one is ONE answer, the
- * same bytes and the same reads whether the customer is outside this person's list or nowhere at all: nothing here
- * can tell the two apart, and nothing here tries to.
+ * The lookup itself (spec §5; owner-line plan Task 17), each match with its contact id. lookup_customer answers it
+ * without the id (five fields and nothing else); the Ask panel's lookup_customer keeps the id so the SERVER can build
+ * the link to the record. The search is the app's own (searchContacts, the ⌘K box's), on the context's client, so who
+ * can be found is the client's scope: RLS under the token path, the account under F2. Finding no one is ONE answer,
+ * the same bytes and the same reads whether the customer is outside this person's list or nowhere at all: nothing
+ * here can tell the two apart, and nothing here tries to.
  */
-export async function lookupCustomer(c: StaffReadContext, args: Record<string, unknown>): Promise<LookupCustomerResult> {
+export async function findCustomers(c: StaffReadContext, args: Record<string, unknown>): Promise<FindCustomersResult> {
   const term = typeof args.term === "string" ? args.term.trim() : "";
   if (term.length < 2) return { ok: false, error: "bad_term" };
   const found = (await searchContacts(c.db, c.accountId, { term, limit: LOOKUP_MATCHES })).slice(0, LOOKUP_MATCHES);
@@ -189,6 +195,7 @@ export async function lookupCustomer(c: StaffReadContext, args: Record<string, u
     const last = history.filter((b) => b.status === "completed" && Date.parse(b.starts_at) < nowMs)
       .sort((a, b) => Date.parse(b.starts_at) - Date.parse(a.starts_at))[0];
     return {
+      id: k.id as string,
       name: nameOf(k), phone: k.phone ?? null,
       lastVisit: last ? when(last.starts_at, c, true) : null,
       nextVisit: next[0] ? when(next[0].starts_at, c, true) : null,
@@ -196,4 +203,12 @@ export async function lookupCustomer(c: StaffReadContext, args: Record<string, u
     };
   }));
   return { ok: true, count: matches.length, matches };
+}
+
+/** lookup_customer (spec §5): findCustomers without the id, so the owner line's and the MCP server's answers are
+ *  byte for byte what they were. */
+export async function lookupCustomer(c: StaffReadContext, args: Record<string, unknown>): Promise<LookupCustomerResult> {
+  const found = await findCustomers(c, args);
+  if (!found.ok) return found;
+  return { ok: true, count: found.count, matches: found.matches.map(({ id: _id, ...rest }) => rest) };
 }

@@ -34,6 +34,8 @@ import type { CapField, PricedModel, ReasoningEffort } from "./prices";
  * 'web_chat'). `gated` says whether the gateway applies the global switch, the account's switch and the budget.
  * The web chat is NOT gated: it honours only the kill switch (AI_GATEWAY_OFF), as the AI settings copy promises
  * operators. Gating it is a copy rewrite and the owner's call, never a side effect of recording its cost.
+ * The Ask panel is the second ungated task, for the opposite reason: the shared gate (ai_gate_check) reads the shared
+ * budget, which Ask must neither spend nor be stopped by. Ask's own gate is claimAskTurn, run once per turn by the route.
  *
  * Not here: the realtime voice model and its transcription (voice/session-config.ts), a separate lane, and the
  * corpus script's phone fallback (voice/modules/corpus-lib.ts), which plays the phone, not a text task.
@@ -51,7 +53,7 @@ export type ModelParams = {
 export type ModelRoute = { model: PricedModel; params: ModelParams };
 export type TaskRoute = { feature: AiFeature; gated: boolean; primary: ModelRoute; fallback?: ModelRoute };
 
-export const AI_TASK_NAMES = ["web_chat", "call_summary", "call_card", "call_proposals", "record_summary"] as const;
+export const AI_TASK_NAMES = ["web_chat", "call_summary", "call_card", "call_proposals", "record_summary", "ask_panel"] as const;
 export type AiTask = (typeof AI_TASK_NAMES)[number];
 
 export const AI_TASKS: Readonly<Record<AiTask, TaskRoute>> = {
@@ -92,5 +94,15 @@ export const AI_TASKS: Readonly<Record<AiTask, TaskRoute>> = {
     gated: true,
     primary: { model: "gpt-6-luna", params: { maxOutput: { field: "max_completion_tokens", tokens: 400 }, reasoningEffort: "none" } },
     fallback: { model: "gpt-4o-mini", params: { maxOutput: { field: "max_tokens", tokens: 400 } } },
+  },
+  /** The Ask panel's answer, after up to four record lookups (api/ask). `gated: false` on purpose: ai_gate_check reads
+   *  the shared budget, which Ask must neither spend nor be stopped by; Ask's gate is claimAskTurn, once per turn,
+   *  in the route. The kill switch (AI_GATEWAY_OFF) still applies inside aiComplete. Tools are offered, so effort
+   *  is "none" on both models. */
+  ask_panel: {
+    feature: "ask_panel",
+    gated: false,
+    primary: { model: "gpt-6.1-terra", params: { maxOutput: { field: "max_completion_tokens", tokens: 700 }, reasoningEffort: "none" } },
+    fallback: { model: "gpt-6-luna", params: { maxOutput: { field: "max_completion_tokens", tokens: 700 }, reasoningEffort: "none" } },
   },
 };
