@@ -22,9 +22,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "./cli";
 import {
+  PG_META_IMAGE,
   POSTGRES_IMAGE,
   acceptGenerated,
   pgMetaRun,
+  pickImage,
   redactSecrets,
   schemaFiles,
   type DockerRun,
@@ -46,6 +48,24 @@ function docker(args: string[], opts: { env?: Record<string, string>; input?: st
   return r.stdout;
 }
 
+/**
+ * The reference to run a pinned image by, pulled first if it is not on the
+ * machine: from its own registry, or from the next one when that refuses
+ * (./plan.ts IMAGE_REGISTRIES). A fallback is announced, never silent.
+ */
+function image(pinned: string): string {
+  const { ref, note } = pickImage(pinned, {
+    present: (candidate) => spawnSync("docker", ["image", "inspect", candidate], { stdio: "ignore" }).status === 0,
+    pull: (candidate) => {
+      const r = spawnSync("docker", ["pull", "--quiet", candidate], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+      if (r.error) return `could not run docker (${r.error.message})`;
+      return r.status === 0 ? null : r.stderr || r.stdout || `docker pull exited ${r.status}`;
+    },
+  });
+  if (note) console.log(note);
+  return ref;
+}
+
 function generate(run: DockerRun): string {
   return acceptGenerated(docker(run.args, { env: run.env }));
 }
@@ -64,7 +84,7 @@ function generateFromMigrations(): string {
   docker(["network", "create", id]);
   try {
     console.log(`types: starting a throwaway database (${POSTGRES_IMAGE.split("@")[0]})`);
-    docker(["run", "-d", "--rm", "--name", db, "--network", id, "-e", "POSTGRES_PASSWORD=postgres", POSTGRES_IMAGE]);
+    docker(["run", "-d", "--rm", "--name", db, "--network", id, "-e", "POSTGRES_PASSWORD=postgres", image(POSTGRES_IMAGE)]);
     const deadline = Date.now() + 120_000;
     for (;;) {
       const ready = spawnSync("docker", ["exec", db, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]);
@@ -88,7 +108,7 @@ function generateFromMigrations(): string {
         throw new Error(`types: ${f} failed to apply. ${(e as Error).message}`);
       }
     }
-    return generate(pgMetaRun(`postgresql://postgres:postgres@${db}:5432/postgres`, { network: id }));
+    return generate(pgMetaRun(`postgresql://postgres:postgres@${db}:5432/postgres`, { network: id }, image(PG_META_IMAGE)));
   } finally {
     spawnSync("docker", ["rm", "-f", db]);
     spawnSync("docker", ["network", "rm", id]);
@@ -96,7 +116,7 @@ function generateFromMigrations(): string {
 }
 
 runCli(process.argv.slice(2), process.env, {
-  generateFrom: (dbUrl) => generate(pgMetaRun(dbUrl, { platform: process.platform })),
+  generateFrom: (dbUrl) => generate(pgMetaRun(dbUrl, { platform: process.platform }, image(PG_META_IMAGE))),
   generateFromMigrations,
   readText: (path) => readFileSync(path, "utf8"),
   writeText: (path, text) => writeFileSync(path, text),

@@ -561,6 +561,22 @@ Bumping the Supabase CLI (`.github/scripts/ci-supabase-cli.sh`) also moves
 `POSTGRES_IMAGE` and the postgres-meta digest in `plan.ts` to that release's
 images, then `types:gen`.
 
+Both images are pulled from `public.ecr.aws`, and from `ghcr.io` when that
+refuses (`plan.ts`, `IMAGE_REGISTRIES`; added 2026-12-27 after the first
+registry answered CI's pulls with "Data limit exceeded" and `types:check`
+turned `verify` red on main). The fallback asks for the SAME digest, so it is
+the same image or none. A run that fell back says so in its log
+(`types: pulled the same image (same digest) from ghcr.io, after …`). After a
+bump, check the second registry has the new digests too, or the fallback will
+have nothing to pull:
+
+```bash
+TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:supabase/postgres-meta:pull" | jq -r .token)
+curl -sI -H "Authorization: Bearer $TOKEN" "https://ghcr.io/v2/supabase/postgres-meta/manifests/<the sha256:… digest>" | head -1
+```
+
+A `200` means it is there; repeat with `supabase/postgres` for the other image.
+
 ## 7. Restore from a pause
 
 **Applies only while the project sits in a Free organization.** Since

@@ -23,6 +23,7 @@ import { mentionsProduction, PRODUCTION_SUPABASE_REF } from "../ci/target";
 /**
  * postgres-meta at the version Supabase CLI 2.109.1 runs, pinned by digest (read 2026-11-13).
  * Moves with the CLI pin (.github/scripts/ci-supabase-cli.sh), as does POSTGRES_IMAGE below.
+ * Run through pickImage, never by this name directly: IMAGE_REGISTRIES says why.
  */
 export const PG_META_IMAGE =
   "public.ecr.aws/supabase/postgres-meta:v0.96.6@sha256:a84cc713585eea7b401e4a2561ec4a1e48c87083d1c7ecb4502f204bb4391300";
@@ -33,6 +34,73 @@ export const PG_META_IMAGE =
  */
 export const POSTGRES_IMAGE =
   "public.ecr.aws/supabase/postgres:17.6.1.143@sha256:80d7b27c3e8d77cfa7226eee9508671796da214781ff15a35b3670d7ad5ee453";
+
+/**
+ * The registries Supabase publishes these images to, in the order to try. The
+ * second is the one the Supabase CLI itself falls back to when the first
+ * refuses (`supabase start` does this on its own; this file's two images are
+ * pulled by `docker run`, which does not).
+ *
+ * Why there is a second at all: on 2026-12-27 public.ecr.aws answered CI's
+ * anonymous pulls with "Data limit exceeded". The CLI's stack came up from
+ * ghcr.io, and then `types:check` died asking the first registry for
+ * postgres-meta, which turned `verify` red on main for a change that touched
+ * no database code.
+ *
+ * Safe because both images are pinned BY DIGEST: a digest names the bytes, so
+ * the same reference on another registry is the same image or no image at
+ * all. Read 2026-12-27: ghcr.io serves both digests, under the same tags.
+ */
+export const IMAGE_REGISTRIES = ["public.ecr.aws", "ghcr.io"] as const;
+
+/** `image` on each registry, first choice first. Refuses a reference with no digest: only a digest makes a mirror safe. */
+export function imageMirrors(image: string): string[] {
+  const slash = image.indexOf("/");
+  const registry = image.slice(0, slash);
+  if (slash < 0 || !(IMAGE_REGISTRIES as readonly string[]).includes(registry)) {
+    throw new Error(`types: ${image} is not on a registry this file knows (${IMAGE_REGISTRIES.join(", ")})`);
+  }
+  if (!/@sha256:[0-9a-f]{64}$/.test(image)) {
+    throw new Error(`types: ${image} is not pinned by digest, so it cannot be pulled from a second registry`);
+  }
+  const rest = image.slice(slash);
+  return [image, ...IMAGE_REGISTRIES.filter((r) => r !== registry).map((r) => `${r}${rest}`)];
+}
+
+export type ImageIo = {
+  /** Is this exact reference already on the machine? */
+  present: (ref: string) => boolean;
+  /** Pull it. null when it worked, else what docker said. */
+  pull: (ref: string) => string | null;
+};
+
+/**
+ * The reference to run `image` by: a copy already on the machine if there is
+ * one (from any registry, since the digest makes them the same image), else
+ * the first registry that will serve it. `note` is a line for the log when
+ * the first choice was not what served it, so a run that fell back says so.
+ * When every registry refuses, the error names each and what it answered,
+ * redacted.
+ */
+export function pickImage(image: string, io: ImageIo): { ref: string; note: string | null } {
+  const refs = imageMirrors(image);
+  const host = (ref: string) => ref.slice(0, ref.indexOf("/"));
+  const local = refs.find((ref) => io.present(ref));
+  if (local) return { ref: local, note: null };
+  const refusals: string[] = [];
+  for (const ref of refs) {
+    const failure = io.pull(ref);
+    if (failure === null) {
+      return {
+        ref,
+        note: refusals.length === 0 ? null : `types: pulled the same image (same digest) from ${host(ref)}, after ${refusals.join("; ")}`,
+      };
+    }
+    const said = redactSecrets(failure).trim().split("\n").filter(Boolean).at(-1) ?? "(nothing)";
+    refusals.push(`${host(ref)} refused: ${said.slice(-300)}`);
+  }
+  throw new Error(`types: no registry would serve ${refs[0]}. ${refusals.join("; ")}. Is Docker running, and is the network up?`);
+}
 
 /**
  * The two schemas the migrations build. Not the CLI's default (`public` plus
@@ -63,7 +131,8 @@ export type DockerRun = {
  */
 export type Reach = { network: string } | { platform: NodeJS.Platform };
 
-export function pgMetaRun(dbUrl: string, reach: Reach): DockerRun {
+/** `image`: the reference to run postgres-meta by, when pickImage chose a copy other than PG_META_IMAGE's own. */
+export function pgMetaRun(dbUrl: string, reach: Reach, image: string = PG_META_IMAGE): DockerRun {
   if (mentionsProduction(dbUrl)) {
     throw new Error(
       `types: refusing production's database (${PRODUCTION_SUPABASE_REF}). Generate from the migrations instead: ${REGENERATE}`,
@@ -85,7 +154,7 @@ export function pgMetaRun(dbUrl: string, reach: Reach): DockerRun {
     PG_META_GENERATE_TYPES_DETECT_ONE_TO_ONE_RELATIONSHIPS: "true",
   };
   return {
-    args: ["run", "--rm", ...network, ...Object.keys(env).flatMap((name) => ["-e", name]), PG_META_IMAGE, "node", "dist/server/server.js"],
+    args: ["run", "--rm", ...network, ...Object.keys(env).flatMap((name) => ["-e", name]), image, "node", "dist/server/server.js"],
     env,
   };
 }
