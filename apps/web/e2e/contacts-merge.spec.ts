@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { config as loadEnv } from "dotenv";
-import { test, expect, type Page } from "./fixtures/test";
+import { test, expect, type Page, type Request } from "./fixtures/test";
 import { serviceDb } from "@bis/db";
 import { m } from "../src/lib/messages";
 import { e2eAuthor } from "./support";
@@ -118,21 +118,54 @@ test("find a duplicate, merge it, follow the old link, undo it and dismiss a pai
   // Scoped to <main>: while a Suspense section streams in, Next.js briefly holds a hidden copy of it
   // outside <main> (CI run 41011103395 matched two spans here), and a page-wide getByText is strict.
   await expect(page.getByRole("main").getByText(m["contacts.duplicates.reason.samePhone"])).toBeVisible();
-  const compareLink = page.getByRole("link", { name: m["contacts.duplicates.compare"], exact: true });
+  const compareLink = main(page).getByRole("link", { name: m["contacts.duplicates.compare"], exact: true });
+  // Every request for the compare screen, from before the click: part of what the failure below reports.
+  const mergeRequests: string[] = [];
+  const noteMergeRequest = (request: Request) => {
+    if (new URL(request.url()).pathname.endsWith("/contacts/merge")) mergeRequests.push(`${request.method()} ${request.resourceType()}`);
+  };
+  page.on("request", noteMergeRequest);
   await compareLink.click();
 
-  // Step 3: the compare screen. Scoped to each person's own card (`div.rounded-xl`, merge-screen.tsx's
-  // own class on that container — distinct from the conflict fieldset below it): a bare `getByText` for
-  // either name would also match the "has no history to move" line, which names the kept record too.
-  await expect(page.getByRole("heading", { name: m["contacts.merge.title"], exact: true })).toBeVisible();
-  const keepCard = page.locator("div.rounded-xl", { hasText: unoName });
+  // Step 3: the compare screen.
+  //
+  // This wait failed ONCE on CI (run 51970472956, 2026-12-26): no heading after ten seconds, nothing in
+  // the server's log, and CI keeps no trace, so the cause is not known. The wait itself is unchanged.
+  // What is new is what it says when it fails, which is enough to tell the three stories apart:
+  //   - the address and the requests: the click was lost (still Uno's record, no request), the server
+  //     had not answered (a request, the address unchanged: Next changes it only once the response
+  //     starts), or the page was refused (/sign-in, or a dead end);
+  //   - what <main> held: the skeleton, a dead end, or the page without its heading;
+  //   - whether a parked streamed copy held the title: the response arrived and its reveal stalled.
+  // The merge route streams (it has a loading.tsx), so everything on it is read through <main>
+  // (support.ts's RECORD_PAGE CONVENTION): after a full page load a parked hidden copy could make each
+  // of the two cards below, matched by class and name, two elements.
+  const title = m["contacts.merge.title"];
+  try {
+    await expect(main(page).getByRole("heading", { name: title, exact: true })).toBeVisible();
+  } catch (error) {
+    const held = (await main(page).innerText().catch(() => "(unreadable)")).replace(/\s+/g, " ").slice(0, 300);
+    const parked = await page.locator('div[hidden][id^="S:"]', { hasText: title }).count().catch(() => -1);
+    throw new Error(
+      `the compare screen's heading never appeared. Address: ${new URL(page.url()).pathname}. ` +
+      `Requests for the compare screen: ${mergeRequests.join(", ") || "none"}. ` +
+      `<main> held: "${held}". Parked streamed copies holding the title: ${parked}.`,
+      { cause: error },
+    );
+  } finally {
+    page.off("request", noteMergeRequest);
+  }
+  // Scoped to each person's own card (`div.rounded-xl`, merge-screen.tsx's own class on that container,
+  // distinct from the conflict fieldset below it): a bare `getByText` for either name would also match
+  // the "has no history to move" line, which names the kept record too.
+  const keepCard = main(page).locator("div.rounded-xl", { hasText: unoName });
   await expect(keepCard).toContainText(m["contacts.merge.keep"]);
-  const joinsCard = page.locator("div.rounded-xl", { hasText: dosName });
+  const joinsCard = main(page).locator("div.rounded-xl", { hasText: dosName });
   await expect(joinsCard).toContainText(m["contacts.merge.joins"]);
 
   // Step 4: Merge. The toast names Uno (the kept record); the page lands on Uno's record; the timeline
   // carries the merge row (neither contact has any history to move, so it's the empty-list wording).
-  await page.getByRole("button", { name: m["contacts.merge.action"], exact: true }).click();
+  await main(page).getByRole("button", { name: m["contacts.merge.action"], exact: true }).click();
   await expect(toastWith(page, m["contacts.merge.done"].replace("{name}", unoName))).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/contacts/${unoId}$`));
   await expect(page.getByRole("main").getByText(m["timeline.mergedEmpty"].replace("{name}", dosName))).toBeVisible();

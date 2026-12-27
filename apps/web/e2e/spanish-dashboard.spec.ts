@@ -533,7 +533,8 @@ test.describe("G9 overflow — 375px, real Spanish and pseudo-Spanish (S-10 T9)"
         // This fixture has no billing row (no plan, no Stripe customer):
         // the page's own designed EMPTY state (DESIGN.md rule 5), not an
         // error — billing-view.ts's own "not set up yet" branch.
-        await expect(page.getByText(t(m, "billing.page.empty.title", "es"))).toBeVisible();
+        // Through <main>: Billing streams (loading.tsx), and `getByText` also matches a parked hidden copy.
+        await expect(page.getByRole("main").getByText(t(m, "billing.page.empty.title", "es"))).toBeVisible();
       },
     },
     {
@@ -552,7 +553,9 @@ test.describe("G9 overflow — 375px, real Spanish and pseudo-Spanish (S-10 T9)"
         // heading (an `<h3 data-slot="card-title">`) — an unleveled query
         // resolved to both and threw a strict-mode violation.
         await expect(page.getByRole("heading", { level: 1, name: t(m, "team.title", "es"), exact: true })).toBeVisible();
-        await expect(page.getByText(t(m, "team.page.subtitle", "es"))).toBeVisible();
+        // Through <main>, here and for the row below: Team streams (loading.tsx), and a text or CSS
+        // locator also matches a parked hidden copy of the page.
+        await expect(page.getByRole("main").getByText(t(m, "team.page.subtitle", "es"))).toBeVisible();
         // Checked first (review I-ADD): team-card.tsx renders a member's
         // role inside a <Select>'s SelectTrigger/SelectValue — a DotPill
         // carrying `rolePill(locale)[role].label`, confirmed by reading
@@ -561,7 +564,7 @@ test.describe("G9 overflow — 375px, real Spanish and pseudo-Spanish (S-10 T9)"
         // This fixture's account has exactly one team row (its own Owner;
         // no Staff/Technician were ever added to it), so `[data-team-row]`
         // is unambiguous without filtering by id.
-        await expect(page.locator("[data-team-row]")).toContainText(t(m, "team.role.owner", "es"));
+        await expect(page.getByRole("main").locator("[data-team-row]")).toContainText(t(m, "team.role.owner", "es"));
       },
     },
   ];

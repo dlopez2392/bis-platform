@@ -151,7 +151,8 @@ test("a deep link meets the chooser, a reason returns it there, and the Owner re
   try {
     const page = await ownerCtx.newPage();
     await page.goto(`${base}/team#bis-access`);
-    const section = page.locator("section#bis-access");
+    // Through <main>: Team streams (loading.tsx), and a parked hidden copy of the page would be a second section.
+    const section = page.getByRole("main").locator("section#bis-access");
     const visitRow = section.locator("[data-bis-access-visit]").filter({ hasText: m["accessLog.reason.support"] });
     await expect(visitRow).toHaveCount(1);
     await expect(visitRow).toContainText("E2E Agency");

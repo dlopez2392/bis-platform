@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures/test";
+import { test, expect, type Page } from "./fixtures/test";
 import { config as loadEnv } from "dotenv";
 import { serviceDb, setClientAccess } from "@bis/db";
 import { readClientFixture } from "./support";
@@ -40,6 +40,16 @@ loadEnv({ path: ".env.local" });
 test.describe.configure({ timeout: 60_000 });
 
 const FIXTURE_FILE = "e2e/.auth/client-fixture.json";
+
+/**
+ * The page's own content. /dashboard/preferences and /team each have a loading.tsx, and React 19.2's
+ * streamed reveal can leave a hidden copy of the page outside <main> (support.ts's RECORD_PAGE
+ * CONVENTION): for a moment the document holds the card twice, once where React committed it and once
+ * in the parked `<div hidden id="S:n">` the server streamed. A page-wide `[data-owner-line-card]`
+ * matched both on CI (run 51967624829, strict mode, "resolved to 2 elements", the second one outside
+ * <main>). Nobody sees the parked copy, so the page was right and the query was too wide.
+ */
+const content = (page: Page) => page.getByRole("main");
 const CELL = "+19565550142";
 
 let accountId = "";
@@ -98,7 +108,7 @@ test.describe.serial("owner line setup (F-032 S3)", () => {
 
     test("a cell gets a 6-digit call-in code with the business's number", async ({ page }) => {
       await page.goto("/dashboard/preferences");
-      const card = page.locator(`[data-owner-line-card="${accountId}"]`);
+      const card = content(page).locator(`[data-owner-line-card="${accountId}"]`);
       await expect(card).toBeVisible();
       await card.getByLabel("Your cell").fill("(956) 555-0142");
       await card.getByRole("button", { name: "Verify this cell" }).click();
@@ -113,7 +123,7 @@ test.describe.serial("owner line setup (F-032 S3)", () => {
       if (v.error || (v.data ?? []).length !== 1) throw new Error(`owner-line e2e: could not stand in for the call-in: ${v.error?.message ?? "no matching row"}`);
 
       await page.goto("/dashboard/preferences");
-      const card = page.locator(`[data-owner-line-card="${accountId}"]`);
+      const card = content(page).locator(`[data-owner-line-card="${accountId}"]`);
       await card.getByLabel("PIN (6 digits)").fill("123456");
       await card.getByRole("button", { name: "Save PIN" }).click();
       await expect(card.getByRole("alert")).toContainText("123456 is too easy");
@@ -129,13 +139,13 @@ test.describe.serial("owner line setup (F-032 S3)", () => {
 
     test("the switch reads Off, turning it on updates the card, and Preferences now reads Ready", async ({ page }) => {
       await page.goto(`/dashboard/accounts/${accountId}/team`);
-      const sw = page.locator("[data-owner-line-switch]");
+      const sw = content(page).locator("[data-owner-line-switch]");
       await expect(sw).toContainText("Off");
       await sw.getByRole("button", { name: "Turn on" }).click();
       await expect(sw).toContainText("On");
 
       await page.goto("/dashboard/preferences");
-      await expect(page.locator(`[data-owner-line-card="${accountId}"] [data-owner-line-status]`)).toContainText("Ready: call");
+      await expect(content(page).locator(`[data-owner-line-card="${accountId}"] [data-owner-line-status]`)).toContainText("Ready: call");
     });
   });
 
@@ -151,7 +161,7 @@ test.describe.serial("owner line setup (F-032 S3)", () => {
 
     test("the agency sees only a Turn off button while it is on; turning it off records 'Turned off by BIS' and offers no On control", async ({ page }) => {
       await page.goto(`/dashboard/accounts/${accountId}/team`);
-      const sw = page.locator("[data-owner-line-switch]");
+      const sw = content(page).locator("[data-owner-line-switch]");
       await expect(sw).toContainText("On");
       // While on, the agency's one affordance is Turn off — never a second, ON-shaped control sitting beside it.
       await expect(sw.getByRole("button", { name: "Turn on" })).toHaveCount(0);
