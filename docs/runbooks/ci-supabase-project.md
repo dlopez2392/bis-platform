@@ -572,10 +572,18 @@ have nothing to pull:
 
 ```bash
 TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:supabase/postgres-meta:pull" | jq -r .token)
-curl -sI -H "Authorization: Bearer $TOKEN" "https://ghcr.io/v2/supabase/postgres-meta/manifests/<the sha256:… digest>" | head -1
+curl -s -o /dev/null -w '%{http_code}\n' -I \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Accept: application/vnd.oci.image.index.v1+json" \
+  "https://ghcr.io/v2/supabase/postgres-meta/manifests/<the sha256:… digest>"
 ```
 
-A `200` means it is there; repeat with `supabase/postgres` for the other image.
+`200` means it is there, `404` that it is not; repeat with `supabase/postgres`
+(in the token's scope and in the path) for the other image. The `Accept`
+header is not optional: these images are OCI indexes, and without it ghcr.io
+answers `404` for one that exists. The status is printed with `-w`, not read
+off the first header line, because behind a proxy that line is the proxy's own
+`200`.
 
 ## 7. Restore from a pause
 

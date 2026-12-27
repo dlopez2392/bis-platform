@@ -131,8 +131,16 @@ export type DockerRun = {
  */
 export type Reach = { network: string } | { platform: NodeJS.Platform };
 
-/** `image`: the reference to run postgres-meta by, when pickImage chose a copy other than PG_META_IMAGE's own. */
-export function pgMetaRun(dbUrl: string, reach: Reach, image: string = PG_META_IMAGE): DockerRun {
+/**
+ * `resolveImage`: turns the pinned reference into the one to run it by
+ * (./run.ts passes pickImage, which may pull). It is CALLED HERE, after the
+ * production refusal below, never by the caller beforehand: asked first, a
+ * production URL pulled an image and only then was refused, and with docker
+ * missing the refusal was never reached at all.
+ */
+export function pgMetaRun(
+  dbUrl: string, reach: Reach, resolveImage: (pinned: string) => string = (pinned) => pinned,
+): DockerRun {
   if (mentionsProduction(dbUrl)) {
     throw new Error(
       `types: refusing production's database (${PRODUCTION_SUPABASE_REF}). Generate from the migrations instead: ${REGENERATE}`,
@@ -147,6 +155,7 @@ export function pgMetaRun(dbUrl: string, reach: Reach, image: string = PG_META_I
   } else {
     url = dbUrl.replace(/@(127\.0\.0\.1|localhost)([:/]|$)/, "@host.docker.internal$2");
   }
+  const image = resolveImage(PG_META_IMAGE);
   const env = {
     PG_META_DB_URL: url,
     PG_META_GENERATE_TYPES: "typescript",

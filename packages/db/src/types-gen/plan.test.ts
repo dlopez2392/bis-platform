@@ -119,10 +119,25 @@ describe("pgMetaRun: the one way the types are generated", () => {
     expect(PG_META_IMAGE).toMatch(/^public\.ecr\.aws\/supabase\/postgres-meta:v0\.96\.6@sha256:[0-9a-f]{64}$/);
   });
 
-  it("runs the generator by whatever reference pickImage chose, and by the pinned one when given none", () => {
+  it("runs the generator by whatever reference its resolver chose for the PINNED image, and by the pinned one when given none", () => {
     const mirror = PG_META_IMAGE.replace("public.ecr.aws/", "ghcr.io/");
-    expect(pgMetaRun(LOCAL, { platform: "linux" }, mirror).args.at(-3)).toBe(mirror);
+    const asked: string[] = [];
+    const run = pgMetaRun(LOCAL, { platform: "linux" }, (pinned) => { asked.push(pinned); return mirror; });
+    expect(asked).toEqual([PG_META_IMAGE]);
+    expect(run.args.at(-3)).toBe(mirror);
     expect(pgMetaRun(LOCAL, { platform: "linux" }).args.at(-3)).toBe(PG_META_IMAGE);
+  });
+
+  // PR 434 review: the resolver may PULL. Called by the caller first (as an
+  // argument), a production URL downloaded an image and was only then refused,
+  // and with docker missing the refusal was never reached. MUTATION: move the
+  // resolveImage call above the production check in pgMetaRun — this FAILS.
+  it("refuses production before it asks for any image", () => {
+    const asked: string[] = [];
+    const production = "postgresql://postgres:pw@db.tlbkbmlrfafquucsmsmm.supabase.co:5432/postgres";
+    expect(() => pgMetaRun(production, { platform: "linux" }, (pinned) => { asked.push(pinned); return pinned; }))
+      .toThrow(/refusing production/);
+    expect(asked).toEqual([]);
   });
 
   it("hands the DB URL to docker through the environment, never on its command line (a URL carries a password)", () => {

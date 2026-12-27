@@ -22,7 +22,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "./cli";
 import {
-  PG_META_IMAGE,
   POSTGRES_IMAGE,
   acceptGenerated,
   pgMetaRun,
@@ -52,13 +51,24 @@ function docker(args: string[], opts: { env?: Record<string, string>; input?: st
  * The reference to run a pinned image by, pulled first if it is not on the
  * machine: from its own registry, or from the next one when that refuses
  * (./plan.ts IMAGE_REGISTRIES). A fallback is announced, never silent.
+ *
+ * A docker that cannot be STARTED, or whose daemon does not answer, is not a
+ * registry's refusal: it stops here, at the first call, saying so, instead of
+ * being reported twice over as "no registry would serve".
  */
 function image(pinned: string): string {
+  const spawn = (args: string[]) => {
+    const r = spawnSync("docker", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    if (r.error) throw new Error(`types: could not run docker (${r.error.message}). Is Docker installed and running?`);
+    if (r.status !== 0 && /failed to connect to the docker API|cannot connect to the docker daemon/i.test(r.stderr)) {
+      throw new Error(`types: docker's daemon did not answer (${redactSecrets(r.stderr).trim().split("\n").at(-1)?.slice(0, 300)}). Is Docker running?`);
+    }
+    return r;
+  };
   const { ref, note } = pickImage(pinned, {
-    present: (candidate) => spawnSync("docker", ["image", "inspect", candidate], { stdio: "ignore" }).status === 0,
+    present: (candidate) => spawn(["image", "inspect", candidate]).status === 0,
     pull: (candidate) => {
-      const r = spawnSync("docker", ["pull", "--quiet", candidate], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-      if (r.error) return `could not run docker (${r.error.message})`;
+      const r = spawn(["pull", "--quiet", candidate]);
       return r.status === 0 ? null : r.stderr || r.stdout || `docker pull exited ${r.status}`;
     },
   });
@@ -108,7 +118,7 @@ function generateFromMigrations(): string {
         throw new Error(`types: ${f} failed to apply. ${(e as Error).message}`);
       }
     }
-    return generate(pgMetaRun(`postgresql://postgres:postgres@${db}:5432/postgres`, { network: id }, image(PG_META_IMAGE)));
+    return generate(pgMetaRun(`postgresql://postgres:postgres@${db}:5432/postgres`, { network: id }, image));
   } finally {
     spawnSync("docker", ["rm", "-f", db]);
     spawnSync("docker", ["network", "rm", id]);
@@ -116,7 +126,8 @@ function generateFromMigrations(): string {
 }
 
 runCli(process.argv.slice(2), process.env, {
-  generateFrom: (dbUrl) => generate(pgMetaRun(dbUrl, { platform: process.platform }, image(PG_META_IMAGE))),
+  // `image` is handed over, not called: pgMetaRun refuses production BEFORE it asks for any image.
+  generateFrom: (dbUrl) => generate(pgMetaRun(dbUrl, { platform: process.platform }, image)),
   generateFromMigrations,
   readText: (path) => readFileSync(path, "utf8"),
   writeText: (path, text) => writeFileSync(path, text),
