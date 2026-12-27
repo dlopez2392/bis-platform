@@ -55,8 +55,9 @@ export function AskDemo() {
         return (
           <div key={key} data-sg-ask-column={key} lang={locale} className="flex min-w-0 flex-col gap-4">
             <p className={ASK_LABEL}>{key}</p>
-            {/* The topbar's trigger with its word and its shortcut hint (in the topbar: from xl; icon only at lg). */}
-            <div data-sg-ask-trigger className="flex items-center gap-2">
+            {/* The topbar's trigger with its word and its shortcut hint (in the topbar: from xl; icon only at lg).
+                Wraps: two pseudo-locale triggers side by side are wider than a phone (phone-width.spec.ts). */}
+            <div data-sg-ask-trigger className="flex flex-wrap items-center gap-2">
               <AskTrigger tr={tr} isMac={false} responsive={false} />
               <AskTrigger tr={tr} isMac responsive={false} />
             </div>
