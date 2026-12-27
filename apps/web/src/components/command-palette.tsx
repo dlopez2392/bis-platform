@@ -11,6 +11,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { toggleTheme } from "@/components/theme-toggle";
+import { openAskPanel } from "@/components/ask/ask-shortcut";
 import { useLocale } from "@/components/locale-provider";
 import { setMyThemeAction } from "@/app/(dashboard)/dashboard/preferences/actions";
 import { t } from "@/lib/i18n/t";
@@ -235,7 +236,9 @@ export function CommandPalette({
   function runEntry(entry: PaletteEntry) {
     close();
     if (entry.kind === "href") { router.push(entry.href); return; }
-    // The only action, and deliberately a safe one: no tenant data is written
+    // Ask panel PR 2: opens the panel (mounted beside this palette in dashboard/layout.tsx) and writes nothing.
+    if (entry.actionId === "open-ask") { openAskPanel(); return; }
+    // The other action, and deliberately a safe one: no tenant data is written
     // from a fuzzy match one keystroke from Enter. D-074: shares
     // theme-toggle.tsx's own `toggleTheme`, not a second, incomplete copy —
     // the topbar's button writes the `bis-theme` cookie and refreshes, and
@@ -281,6 +284,8 @@ export function CommandPalette({
           (F-107 r2 review, item 5) and same open handler as the desktop
           trigger below — one palette, two entry points. */}
       <Button
+        // The Ask panel sends focus here when it closes and its own trigger is not displayed (ask-panel.tsx).
+        data-palette-trigger=""
         variant="ghost"
         size="icon-sm"
         onClick={() => setOpen(true)}
@@ -292,6 +297,7 @@ export function CommandPalette({
         <Search className="size-4" aria-hidden />
       </Button>
       <Button
+        data-palette-trigger=""
         variant="ghost"
         size="sm"
         onClick={() => setOpen(true)}

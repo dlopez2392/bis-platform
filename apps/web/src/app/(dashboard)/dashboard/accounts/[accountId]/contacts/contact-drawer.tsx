@@ -232,6 +232,9 @@ export function ContactDrawer({
     <Sheet open={row !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
       <SheetContent
         side="right"
+        // The Ask panel's shortcut opens over this drawer (and only over this one of the app's dialogs): asking about
+        // the customer in view is what it is for (components/ask/ask-shortcut.ts, askShortcutAllowed).
+        data-contact-drawer=""
         className="w-full sm:max-w-md"
         closeLabel={tx("drawer.close")}
         onCloseAutoFocus={(e) => returnFocusToRow(e, returnFocusRowId)}

@@ -280,8 +280,41 @@ describe("buildPaletteEntries", () => {
   it("offers no action that writes tenant data", () => {
     // The safety line the spec draws: navigation and safe actions only. If a
     // future action id appears here, it has to be justified against that rule.
+    // "open-ask" (Ask panel PR 2) only opens the panel: it writes nothing, and a
+    // question typed there is the person's own deliberate act, never this match.
     const actions = buildPaletteEntries(BASE, true, false).filter((e) => e.kind === "action");
-    expect(actions.map((a) => (a as { actionId: string }).actionId)).toEqual(["toggle-theme"]);
+    expect(actions.map((a) => (a as { actionId: string }).actionId)).toEqual(["toggle-theme", "open-ask"]);
+  });
+
+  // Ask panel PR 2: one "Ask" entry, hidden where the topbar's button is hidden (off an account, a Technician, and
+  // an unsettled role, which reaches here as isTechnician — dashboard/layout.tsx's fail-closed flag).
+  describe("the Ask entry", () => {
+    const askIds = (base: string | null, isAgency: boolean, isOwner: boolean, isTechnician: boolean) =>
+      buildPaletteEntries(base, isAgency, isOwner, isTechnician).filter((e) => e.id === "action:open-ask");
+
+    it("is offered inside an account to the agency, an Owner and Staff, in the actions group", () => {
+      for (const [isAgency, isOwner] of [[true, false], [false, true], [false, false]] as const) {
+        const found = askIds(BASE, isAgency, isOwner, false);
+        expect(found).toHaveLength(1);
+        expect(found[0]!.group).toBe("actions");
+        expect(found[0]!.kind === "action" && found[0]!.actionId).toBe("open-ask");
+      }
+    });
+
+    it("is not offered off an account or to a Technician (mutation: push it unconditionally -> FAILS)", () => {
+      expect(askIds(null, true, false, false)).toHaveLength(0);
+      expect(askIds(BASE, false, false, true)).toHaveLength(0);
+    });
+
+    it("is labelled in the reader's language and found by words in both", () => {
+      expect(buildPaletteEntries(BASE, false, true, false, "es").find((e) => e.id === "action:open-ask")?.label).toBe(m["palette.action.ask.es"]);
+      const entries = buildPaletteEntries(BASE, false, true, false, "en");
+      for (const q of ["ask", "question", "assistant", "preguntar", "pregunta", "asistente"]) {
+        expect(filterEntries(entries, q).map((e) => e.id), q).toContain("action:open-ask");
+      }
+      const esEntries = buildPaletteEntries(BASE, false, true, false, "es");
+      expect(filterEntries(esEntries, "ask").map((e) => e.id)).toContain("action:open-ask");
+    });
   });
 
   // D-080, review round: `id="branding"` (and every other settings anchor)
