@@ -1238,11 +1238,14 @@ function excludeCallersFilter(callers: readonly string[]): string | null {
  * "calls answered", leads, spam and hang-ups: the dashboard tiles and
  * conversion, the weekly report and the agency roll-up, and the AI-presence
  * count all read through it (owner ruling Q-E).
+ *
+ * `endedOnly` leaves out a call still in progress. A row's outcome is `abandoned` from its insert (0019), so without
+ * it a caller who is on the line right now reads as one who hung up.
  */
 export async function listCallStartsByOutcomeBetween(
   db: SupabaseClient, accountId: string, outcomes: readonly string[],
   fromIso: string, toIso: string,
-  opts: { pageSize?: number; excludeCallers?: readonly string[] } = {},
+  opts: { pageSize?: number; excludeCallers?: readonly string[]; endedOnly?: boolean } = {},
 ): Promise<string[]> {
   const pageSize = opts.pageSize ?? CALL_OUTCOME_STARTS_PAGE_SIZE;
   const exclude = excludeCallersFilter(opts.excludeCallers ?? []);
@@ -1256,6 +1259,7 @@ export async function listCallStartsByOutcomeBetween(
       .is("owner_line_user_id", null)
       .order("id", { ascending: true });
     if (exclude) query = query.or(exclude);
+    if (opts.endedOnly) query = query.not("ended_at", "is", null);
     if (lastId !== undefined) query = query.gt("id", lastId);
     const { data, error } = await query.limit(pageSize);
     if (error) throw new Error(`listCallStartsByOutcomeBetween failed: ${error.message}`);
