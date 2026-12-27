@@ -561,6 +561,30 @@ Bumping the Supabase CLI (`.github/scripts/ci-supabase-cli.sh`) also moves
 `POSTGRES_IMAGE` and the postgres-meta digest in `plan.ts` to that release's
 images, then `types:gen`.
 
+Both images are pulled from `public.ecr.aws`, and from `ghcr.io` when that
+refuses (`plan.ts`, `IMAGE_REGISTRIES`; added 2026-12-27 after the first
+registry answered CI's pulls with "Data limit exceeded" and `types:check`
+turned `verify` red on main). The fallback asks for the SAME digest, so it is
+the same image or none. A run that fell back says so in its log
+(`types: pulled the same image (same digest) from ghcr.io, after …`). After a
+bump, check the second registry has the new digests too, or the fallback will
+have nothing to pull:
+
+```bash
+TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:supabase/postgres-meta:pull" | jq -r .token)
+curl -s -o /dev/null -w '%{http_code}\n' -I \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Accept: application/vnd.oci.image.index.v1+json" \
+  "https://ghcr.io/v2/supabase/postgres-meta/manifests/<the sha256:… digest>"
+```
+
+`200` means it is there, `404` that it is not; repeat with `supabase/postgres`
+(in the token's scope and in the path) for the other image. The `Accept`
+header is not optional: these images are OCI indexes, and without it ghcr.io
+answers `404` for one that exists. The status is printed with `-w`, not read
+off the first header line, because behind a proxy that line is the proxy's own
+`200`.
+
 ## 7. Restore from a pause
 
 **Applies only while the project sits in a Free organization.** Since
