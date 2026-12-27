@@ -39,12 +39,14 @@ const ANON_KEY = "eyJUNIT.TEST.ANON_JWT_77b0";
 const DB_PASSWORD = "UnitTestStackPassword_0d3c";
 const DB_URL = `postgresql://postgres:${DB_PASSWORD}@127.0.0.1:54322/postgres`;
 const API_URL = "http://127.0.0.1:54321";
+/** The CLI's public local default, as `supabase status` prints it. */
+const JWT_SECRET = "super-secret-jwt-token-with-at-least-32-characters-long";
 
 /** What `supabase status -o env` prints, quoted the way the CLI quotes it. */
 function statusEnv(drop: string[] = []): string {
   const all: Record<string, string> = {
     API_URL, DB_URL, ANON_KEY, SERVICE_ROLE_KEY: SERVICE_KEY,
-    GRAPHQL_URL: `${API_URL}/graphql/v1`, JWT_SECRET: "super-secret-jwt-token-with-at-least-32-characters-long",
+    GRAPHQL_URL: `${API_URL}/graphql/v1`, JWT_SECRET,
   };
   return Object.entries(all)
     .filter(([k]) => !drop.includes(k))
@@ -426,15 +428,33 @@ describe("ci-local-supabase.sh: a stack whose schema is built in the CI project'
     expect(r.githubEnv).toBe("");
   });
 
-  it("writes exactly the four values the code reads to GITHUB_ENV, mapped from the stack's own status", () => {
+  it("writes exactly the four values the code reads, plus the stack's own JWT secret for the token tests (verify), to GITHUB_ENV, mapped from the stack's own status (mutation: drop the JWT_SECRET line -> FAILS)", () => {
     const r = run(STACK_SCRIPT);
     expect(r.status, r.output).toBe(0);
     expect(r.githubEnv.trim().split("\n").sort()).toEqual([
+      `BIS_REPLICA_JWT_SECRET=${JWT_SECRET}`,
       `NEXT_PUBLIC_SUPABASE_ANON_KEY=${ANON_KEY}`,
       `NEXT_PUBLIC_SUPABASE_URL=${API_URL}`,
       `SUPABASE_DB_URL=${DB_URL}`,
       `SUPABASE_SERVICE_ROLE_KEY=${SERVICE_KEY}`,
     ]);
+    expect(r.output.includes(JWT_SECRET), "printed the JWT secret").toBe(false);
+  });
+
+  it("the e2e stack (--trust-clerk-dev-instance) gets the four values and no JWT secret: it signs in through Clerk", () => {
+    const r = run(STACK_SCRIPT, {}, ["--trust-clerk-dev-instance"]);
+    expect(r.status, r.output).toBe(0);
+    expect(r.githubEnv.trim().split("\n").map((l) => l.split("=")[0]).sort()).toEqual([
+      "NEXT_PUBLIC_SUPABASE_ANON_KEY", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_DB_URL", "SUPABASE_SERVICE_ROLE_KEY",
+    ]);
+  });
+
+  it("a status with no JWT_SECRET still starts verify's stack, sets no BIS_REPLICA_JWT_SECRET, and warns naming both (the token tests then fail under CI)", () => {
+    const r = run(STACK_SCRIPT, { FAKE_STATUS: statusEnv(["JWT_SECRET"]) });
+    expect(r.status, r.output).toBe(0);
+    expect(r.githubEnv).not.toContain("BIS_REPLICA_JWT_SECRET");
+    expect(r.githubEnv).toContain(`SUPABASE_DB_URL=${DB_URL}`);
+    expect(r.output).toMatch(/::warning::.*JWT_SECRET.*BIS_REPLICA_JWT_SECRET/);
   });
 });
 
