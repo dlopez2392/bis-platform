@@ -1478,7 +1478,8 @@ describe("POST /api/voice/incoming — step 7b: the owner line (F-032 §4.3, §4
 describe("POST /api/voice/incoming — the voice models come from env; with none set, every accept is today's", () => {
   const NOW = new Date("2026-11-16T15:00:00Z");
   const RECEPTIONIST_DIGEST = "b7857c27bd69de9dd3681b44f837012fa7ca0c97d2c10b9246276922522578bf";
-  const OWNER_LINE_DIGEST = "d48d3a218d73a758e8102d81aa0a8d360b541d19a59c5528cb777aa7da208b66";
+  // 2026-12-27: moved from d48d3a21… by the hungUp sentence in calls_and_messages alone (removing it gives d48d3a21… back).
+  const OWNER_LINE_DIGEST = "c8f945ce3c1cb841277523dae4c533ace53e6c099c99d78acbd65009b91e3ca5";
   const ownerEvent = () => {
     const e = callIncomingEvent();
     e.data.sip_headers.push({ name: "X-BIS-Handoff", value: "tok_owner" }, { name: "X-BIS-Owner-Pass", value: "1.a.b.owner.19565550999.mac" });
