@@ -14,7 +14,7 @@ const RANGE = {
 
 export const STAFF_TOOL_SPECS = [
   { audience: "staff", name: "calls_and_messages",
-    description: "The calls Sofía answered in a range, the same calls the dashboard counts as 'Calls answered', newest first. count is exact; spam is how many calls looked like spam, said separately and only when above zero. hungUp is how many more callers hung up before leaving a message, their details or a booking: not part of count, always said separately when above zero, and never when it is zero. Each call has when, caller (a name, or 'a new caller'), outcome (what came of it, in words), reason (or null) and needsCallback. more says how many were not listed. Say counts from here; never count yourself.",
+    description: "The calls Sofía answered in a range, the same calls the dashboard counts as 'Calls answered', newest first. count is exact; spam is how many calls looked like spam, said separately and only when above zero. hungUp is how many more calls ended with the caller hanging up before anyone could help: not part of count, always said separately when above zero, and never when it is zero. Each call has when, caller (a name, or 'a new caller'), outcome (what came of it, in words), reason (or null) and needsCallback. more says how many were not listed. Say counts from here; never count yourself.",
     parameters: { type: "object", properties: RANGE, required: ["range"] } },
   { audience: "staff", name: "appointments",
     description: "The appointments in a range, soonest first: count is exact unless truncated is true, which means there were even more than count. Each has when, customer (or null), meetingType (how they meet, in words, or null) and status (in words). Say the count from here.",

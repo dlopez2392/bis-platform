@@ -6,12 +6,13 @@
 // of the owner line's session, so any staff surface can run them from its own context; whoever builds that context
 // owns the checks before it (the owner line: PIN, live re-check, the factory's client, Technicians refused).
 import {
-  listCalls, listCallReasons, listCallStartsByOutcomeBetween, listAgendaBookings, listAccountWork, ANSWERED_CALL_OUTCOMES,
+  listCalls, listCallReasons, countHungUpCalls, listAgendaBookings, listAccountWork, ANSWERED_CALL_OUTCOMES,
   searchContacts, listContactUpcomingBookings, listContactBookings,
   type SupabaseClient, type CallListRow,
 } from "@bis/db";
-import { ABANDONED_OUTCOME, listAnsweredCallStartsBetween, listSpamCallStartsBetween } from "@/lib/reports/weekly-metrics";
+import { listAnsweredCallStartsBetween, listSpamCallStartsBetween } from "@/lib/reports/weekly-metrics";
 import { agencyHandsets } from "@/lib/voice/caller-reputation";
+import { REASONS } from "@/lib/automations/hold-or-send";
 import { workRowLabel } from "@/lib/work/row-label";
 import { makeTr, type Tr } from "@/lib/record/copy";
 // The agenda's own words for how a job meets and where it stands (review m-5): one source, never a second map.
@@ -57,8 +58,8 @@ function tileCall(x: CallListRow, handsets: readonly string[]): x is TileCall {
 type ReadRangeError = { ok: false; error: "bad_range" | "range_too_long" };
 export type CallsAndMessagesResult = ReadRangeError | {
   ok: true; range: { first: string; last: string }; count: number; spam: number;
-  /** Finished calls whose caller hung up before leaving a message, their details or a booking; never part of `count`
-   *  (owner decision 2026-12-27: whoever asks about calls hears about these too). */
+  /** Calls whose caller hung up before anyone helped them, as finishCall recorded it (countHungUpCalls); never part of
+   *  `count` (owner decision 2026-12-27: whoever asks about calls hears about these too). */
   hungUp: number; more: number;
   calls: { when: string; caller: string; outcome: string; reason: string | null; needsCallback: boolean }[];
 };
@@ -82,8 +83,7 @@ export async function callsAndMessages(c: StaffReadContext, args: Record<string,
   const [answered, spam, hungUp] = await Promise.all([
     listAnsweredCallStartsBetween(c.db, c.accountId, r.fromIso, r.toIso),
     listSpamCallStartsBetween(c.db, c.accountId, r.fromIso, r.toIso),
-    // Finished calls only: a caller on the line right now has not hung up (listCallStartsByOutcomeBetween).
-    listCallStartsByOutcomeBetween(c.db, c.accountId, ABANDONED_OUTCOME, r.fromIso, r.toIso, { excludeCallers: handsets, endedOnly: true }),
+    countHungUpCalls(c.db, c.accountId, r.fromIso, r.toIso, REASONS.callerHungUp, { excludeCallers: handsets }),
   ]);
   // The calls to DESCRIBE, newest first: read until CALLS_SPOKEN are held (review m-2), never more than CALL_PAGES
   // pages. Instants are compared, never strings (review m-6): PostgREST writes "…T06:00:00+00:00" and the range's
@@ -108,7 +108,7 @@ export async function callsAndMessages(c: StaffReadContext, args: Record<string,
   const open = new Set(work.map((w) => w.callId).filter((x): x is string => typeof x === "string"));
   return {
     ok: true, range: { first: r.firstDay, last: r.lastDay },
-    count: answered.length, spam: spam.length, hungUp: hungUp.length,
+    count: answered.length, spam: spam.length, hungUp,
     more: Math.max(0, answered.length - spoken.length),
     calls: spoken.map((x) => ({
       when: when(x.started_at, c, r.multiDay),

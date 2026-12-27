@@ -1238,14 +1238,11 @@ function excludeCallersFilter(callers: readonly string[]): string | null {
  * "calls answered", leads, spam and hang-ups: the dashboard tiles and
  * conversion, the weekly report and the agency roll-up, and the AI-presence
  * count all read through it (owner ruling Q-E).
- *
- * `endedOnly` leaves out a call still in progress. A row's outcome is `abandoned` from its insert (0019), so without
- * it a caller who is on the line right now reads as one who hung up.
  */
 export async function listCallStartsByOutcomeBetween(
   db: SupabaseClient, accountId: string, outcomes: readonly string[],
   fromIso: string, toIso: string,
-  opts: { pageSize?: number; excludeCallers?: readonly string[]; endedOnly?: boolean } = {},
+  opts: { pageSize?: number; excludeCallers?: readonly string[] } = {},
 ): Promise<string[]> {
   const pageSize = opts.pageSize ?? CALL_OUTCOME_STARTS_PAGE_SIZE;
   const exclude = excludeCallersFilter(opts.excludeCallers ?? []);
@@ -1259,7 +1256,6 @@ export async function listCallStartsByOutcomeBetween(
       .is("owner_line_user_id", null)
       .order("id", { ascending: true });
     if (exclude) query = query.or(exclude);
-    if (opts.endedOnly) query = query.not("ended_at", "is", null);
     if (lastId !== undefined) query = query.gt("id", lastId);
     const { data, error } = await query.limit(pageSize);
     if (error) throw new Error(`listCallStartsByOutcomeBetween failed: ${error.message}`);
@@ -1267,6 +1263,48 @@ export async function listCallStartsByOutcomeBetween(
     if (rows.length === 0) return result;
     for (const row of rows) result.push(row.started_at);
     lastId = rows[rows.length - 1]!.id;
+  }
+}
+
+/**
+ * How many calls in `[fromIso, toIso)` ended with the caller hanging up before anyone helped them.
+ *
+ * `outcome = 'abandoned'` alone does not say that: it is the column's default while a call is still going, it is what
+ * a call handed to a person keeps until that conversation ends, and it is what a caller who only cancelled or asked
+ * about an appointment gets. finishCall decides the real thing once, when the call closes, and records it on the
+ * call's automation_log row (`call:<id>`, skipped, with `reason`); a failed transfer has its own reason. So this
+ * counts those rows for the abandoned calls of the range. A call whose log row was never written is not counted.
+ *
+ * `reason` is the caller's (the web app's REASONS.callerHungUp), like `outcomes` above: this layer owns no wording.
+ * Owner-line calls and `excludeCallers` are left out as in listCallStartsByOutcomeBetween.
+ */
+export async function countHungUpCalls(
+  db: SupabaseClient, accountId: string, fromIso: string, toIso: string, reason: string,
+  opts: { pageSize?: number; excludeCallers?: readonly string[] } = {},
+): Promise<number> {
+  // One page's ids travel in the next request's URL, so a page is small on purpose.
+  const pageSize = opts.pageSize ?? 100;
+  const exclude = excludeCallersFilter(opts.excludeCallers ?? []);
+  let total = 0;
+  let lastId: string | undefined;
+  for (;;) {
+    let query = db.from("calls").select("id")
+      .eq("account_id", accountId).eq("outcome", "abandoned")
+      .gte("started_at", fromIso).lt("started_at", toIso)
+      .is("owner_line_user_id", null)
+      .order("id", { ascending: true });
+    if (exclude) query = query.or(exclude);
+    if (lastId !== undefined) query = query.gt("id", lastId);
+    const { data, error } = await query.limit(pageSize);
+    if (error) throw new Error(`countHungUpCalls calls failed: ${error.message}`);
+    const ids = ((data ?? []) as { id: string }[]).map((x) => x.id);
+    if (ids.length === 0) return total;
+    const log = await db.from("automation_log").select("subject_key")
+      .eq("account_id", accountId).eq("source", "voice").eq("status", "skipped").eq("reason", reason)
+      .in("subject_key", ids.map((id) => `call:${id}`));
+    if (log.error) throw new Error(`countHungUpCalls log failed: ${log.error.message}`);
+    total += (log.data ?? []).length;
+    lastId = ids[ids.length - 1]!;
   }
 }
 

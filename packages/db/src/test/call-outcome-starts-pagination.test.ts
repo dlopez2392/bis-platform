@@ -25,7 +25,6 @@ function fakeCallsDb(pages: { id: string; started_at: string }[][]) {
   const ltCalls: Array<[string, unknown]> = [];
   const orCalls: string[] = [];
   const isCalls: Array<[string, unknown]> = [];
-  const notCalls: Array<[string, string, unknown]> = [];
   let call = 0;
   const builder: Record<string, unknown> = {
     eq: (col: string, val: unknown) => { eqCalls.push([col, val]); return builder; },
@@ -36,7 +35,6 @@ function fakeCallsDb(pages: { id: string; started_at: string }[][]) {
     gt: (col: string, val: unknown) => { gtCalls.push([col, val]); return builder; },
     or: (filter: string) => { orCalls.push(filter); return builder; },
     is: (col: string, val: unknown) => { isCalls.push([col, val]); return builder; },
-    not: (col: string, op: string, val: unknown) => { notCalls.push([col, op, val]); return builder; },
     limit: async (n: number) => {
       limitCalls.push(n);
       const data = pages[call] ?? [];
@@ -45,7 +43,7 @@ function fakeCallsDb(pages: { id: string; started_at: string }[][]) {
     },
   };
   const db = { from: () => ({ select: () => builder }) } as unknown as SupabaseClient;
-  return { db, limitCalls, eqCalls, inCalls, orderCalls, gtCalls, gteCalls, ltCalls, orCalls, isCalls, notCalls };
+  return { db, limitCalls, eqCalls, inCalls, orderCalls, gtCalls, gteCalls, ltCalls, orCalls, isCalls };
 }
 
 describe("listCallStartsByOutcomeBetween (keyset pagination, no row-cap undercount)", () => {
@@ -76,17 +74,6 @@ describe("listCallStartsByOutcomeBetween (keyset pagination, no row-cap undercou
     await listCallStartsByOutcomeBetween(db, "acct_1", ["lead"], "2027-01-01T00:00:00.000Z", "2027-02-01T00:00:00.000Z", { pageSize: 1 });
 
     expect(inCalls).toEqual([["outcome", ["lead"]], ["outcome", ["lead"]]]);
-  });
-
-  it("endedOnly leaves out a call still in progress, on every page; without it nothing is filtered (mutation: ignore the option -> FAILS)", async () => {
-    const page = [{ id: "a", started_at: "2027-01-01T00:00:00.000Z" }];
-    const from = "2027-01-01T00:00:00.000Z", to = "2027-02-01T00:00:00.000Z";
-    const on = fakeCallsDb([page, []]);
-    await listCallStartsByOutcomeBetween(on.db, "acct_1", ["abandoned"], from, to, { pageSize: 1, endedOnly: true });
-    expect(on.notCalls).toEqual([["ended_at", "is", null], ["ended_at", "is", null]]);
-    const off = fakeCallsDb([page, []]);
-    await listCallStartsByOutcomeBetween(off.db, "acct_1", ["abandoned"], from, to, { pageSize: 1 });
-    expect(off.notCalls).toEqual([]);
   });
 
   it("orders by id on every page, not just the first", async () => {
