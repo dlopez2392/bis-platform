@@ -52,7 +52,9 @@ test.describe.serial("daily brief switch (F-082 PR 4)", () => {
 
   test("a row for the business, off to start; on says when it comes; off removes the subscription; Undo brings each back", async ({ page }) => {
     await page.goto("/dashboard/preferences");
-    const row = page.locator(`[data-daily-brief-row="${accountId}"]`);
+    // Through <main>: the route streams (loading.tsx), and a parked hidden copy of the page can sit outside <main> (support.ts's RECORD_PAGE CONVENTION).
+    // owner-line-setup.spec.ts met it on this same page (CI run 51967624829, strict mode, two elements).
+    const row = page.getByRole("main").locator(`[data-daily-brief-row="${accountId}"]`);
     const sw = row.getByRole("switch");
     await expect(row).toBeVisible();
     await expect(sw).toHaveAttribute("aria-checked", "false");
@@ -81,12 +83,12 @@ test.describe.serial("daily brief switch (F-082 PR 4)", () => {
 
     // The choice survives a reload (the server is the source of truth, not the optimistic state).
     await page.reload();
-    await expect(page.locator(`[data-daily-brief-row="${accountId}"]`).getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("main").locator(`[data-daily-brief-row="${accountId}"]`).getByRole("switch")).toHaveAttribute("aria-checked", "true");
   });
 
   test("the switch is reachable and operable by keyboard", async ({ page }) => {
     await page.goto("/dashboard/preferences");
-    const sw = page.locator(`[data-daily-brief-row="${accountId}"]`).getByRole("switch");
+    const sw = page.getByRole("main").locator(`[data-daily-brief-row="${accountId}"]`).getByRole("switch");
     await sw.focus();
     await expect(sw).toBeFocused();
     await page.keyboard.press("Space");
