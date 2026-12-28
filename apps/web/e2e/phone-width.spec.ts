@@ -474,6 +474,46 @@ test.describe("in-account agency-only routes, agency session on the SAME fixture
 });
 
 /**
+ * The Ask button on a phone (owner decision, 2026-12-28): one tap from any page of the business, never resting on the
+ * page's last row, and exactly one Ask button at every width. Read-only: the panel is opened and closed, nothing asked.
+ */
+test.describe("the floating Ask button, client session", () => {
+  test.use({ storageState: CLIENT_AUTH_FILE });
+
+  test("one tap opens the panel at 320 and 375px, it clears the end of the page, and the topbar's takes over at lg", async ({ page }) => {
+    const fixture = readClientFixture();
+    if (!fixture) {
+      test.skip(true, "No client fixture at e2e/.auth/client-fixture.json — the setup project creates it; run the full suite.");
+      return;
+    }
+    const base = `/dashboard/accounts/${fixture.accountId}`;
+    const ask = page.getByRole("button", { name: "Ask", exact: true });
+    for (const width of [NARROW_WIDTH, WIDTH]) {
+      await assertNoPageScroll(page, `${base}/dashboard`, width, { isAgency: false, inAccount: true });
+      await expect(ask, `exactly one Ask button at ${width}px`).toHaveCount(1);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const gap = await page.evaluate(() => {
+        const fab = document.querySelector("[data-ask-fab]")!.getBoundingClientRect();
+        const last = document.querySelector("main")!.lastElementChild!.getBoundingClientRect();
+        return { inView: fab.left >= 0 && fab.right <= innerWidth && fab.bottom <= innerHeight, clear: fab.top - last.bottom, height: fab.height };
+      });
+      expect(gap.inView, `the button is on screen at ${width}px`).toBe(true);
+      expect(gap.height, "a thumb-sized target").toBeGreaterThanOrEqual(44);
+      expect(gap.clear, `the end of the page is above the button at ${width}px`).toBeGreaterThanOrEqual(0);
+      await ask.click();
+      const panel = page.getByRole("dialog", { name: "Ask a question" });
+      await expect(panel).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(ask, "focus comes back to the button that was tapped").toBeFocused();
+    }
+    await page.setViewportSize({ width: 1024, height: HEIGHT });
+    await expect(ask, "exactly one Ask button at 1024px").toHaveCount(1);
+    await expect(page.locator("[data-ask-fab]")).toBeHidden();
+  });
+});
+
+/**
  * F-107 r5 review (item 1, CRITICAL): the r4 fix passed a CLASS STRING to
  * a Clerk `appearance.elements` key — this app's own sign-in page already
  * proved that does nothing against Clerk's unlayered structural CSS-in-JS.

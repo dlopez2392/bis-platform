@@ -1,8 +1,8 @@
 "use client";
 
 // apps/web/src/components/ask/ask-panel.tsx
-// The Ask panel (design "The surface"): a ghost "Ask" button in the topbar that opens a right-side Sheet holding the
-// conversation, a text box and Send. Mounted ONCE by dashboard/layout.tsx, which offers it only to people who see
+// The Ask panel (design "The surface"): a ghost "Ask" button in the topbar (a floating one on a phone or tablet) that
+// opens a right-side Sheet holding the conversation, a text box and Send. Mounted ONCE by dashboard/layout.tsx, which offers it only to people who see
 // the whole business (seesWholeAccount: the agency, Owners, Staff); the server refuses anyone else anyway.
 //
 // The conversation lives in this component's state and nowhere else: nothing goes to localStorage, sessionStorage,
@@ -13,7 +13,7 @@ import { usePathname } from "next/navigation";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useLocale } from "@/components/locale-provider";
 import { makeTr } from "@/lib/record/copy";
-import { ASK_LABEL, AskComposer, AskConversation, AskTrigger, askAnnouncement } from "./ask-conversation";
+import { ASK_LABEL, AskComposer, AskConversation, AskFloatingTrigger, AskTrigger, askAnnouncement } from "./ask-conversation";
 import { askAccountId, askContactId, askReducer, sendAsk } from "./ask-model";
 import { askCloseFocusTarget, askSessionView, createAskRunner } from "./ask-session";
 import { ASK_OPEN_EVENT, OPEN_DIALOGS_SELECTOR, askShortcutAllowed } from "./ask-shortcut";
@@ -49,6 +49,7 @@ export function AskSession({ accountId }: { accountId: string }) {
   const [announceId, setAnnounceId] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const floatingRef = useRef<HTMLButtonElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   // ask-session.ts: sends, aborts on Start over, drops a late answer. Reads the URL at send time (the drawer's ?peek=).
   const [runner] = useState(() => createAskRunner({
@@ -114,9 +115,14 @@ export function AskSession({ accountId }: { accountId: string }) {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       {showTrigger ? (
-        <SheetTrigger asChild>
-          <AskTrigger ref={triggerRef} tr={tr} isMac={isMac} />
-        </SheetTrigger>
+        <>
+          <SheetTrigger asChild>
+            <AskTrigger ref={triggerRef} tr={tr} isMac={isMac} />
+          </SheetTrigger>
+          <SheetTrigger asChild>
+            <AskFloatingTrigger ref={floatingRef} tr={tr} />
+          </SheetTrigger>
+        </>
       ) : null}
       <SheetContent
         side="right"
@@ -127,10 +133,12 @@ export function AskSession({ accountId }: { accountId: string }) {
         className="w-full gap-0 sm:max-w-md"
         // The text box, not the first chip or the close button, takes the focus when the panel opens.
         onOpenAutoFocus={(e) => { e.preventDefault(); inputRef.current?.focus(); }}
-        // Radix returns focus to the trigger; when the trigger is not displayed (below `lg`) or not mounted (after a
-        // 404), the palette's displayed trigger takes it instead of the document.
+        // Radix returns focus to one trigger, displayed or not. Ours goes to the Ask button this width shows or, when
+        // neither is mounted (after a 404), to the palette's displayed trigger instead of the document.
         onCloseAutoFocus={(e) => {
-          const target = askCloseFocusTarget(triggerRef.current, Array.from(document.querySelectorAll<HTMLElement>(PALETTE_TRIGGER_SELECTOR)));
+          const target = askCloseFocusTarget([
+            triggerRef.current, floatingRef.current, ...document.querySelectorAll<HTMLElement>(PALETTE_TRIGGER_SELECTOR),
+          ]);
           if (!target) return;
           e.preventDefault();
           target.focus();

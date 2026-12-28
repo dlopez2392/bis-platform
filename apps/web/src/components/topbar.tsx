@@ -78,7 +78,7 @@ export function Topbar({
       {/* Ask panel PR 2: the ghost "Ask" button, first in the right-hand cluster. NOT displayed below `lg`: a ghost
           `size="sm"` button with an icon is 36px (10 + 16 + 10, button.tsx) plus a gap, and below `lg` the agency's
           closed status in Spanish already fills this header (fix round 1, I-1; the arithmetic is in the PR report).
-          The palette's "Ask" entry and Control+/ open the panel there. Icon only at `lg`, its word and shortcut hint
+          The same element's floating button (AskFloatingTrigger) stands in for it there. Icon only at `lg`, its word and shortcut hint
           from `xl` (AskTrigger, components/ask/ask-conversation.tsx). There is no wrapper element (the Sheet's
           root renders no DOM and its content portals out), so a hidden trigger costs no gap either. */}
       {ask}
