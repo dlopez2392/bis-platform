@@ -207,7 +207,7 @@ export function AskComposer({ tr, value, onChange, onSubmit, busy, blocked, canS
 /**
  * The topbar's ghost "Ask" button. Shown from `lg` only, icon first; its word and its shortcut hint from `xl`. Below
  * `lg` the topbar has no room for it (fix round 1, I-1: the agency's closed status in Spanish already fills the header
- * there), and the palette's "Ask" entry and the shortcut open the panel instead. `responsive={false}` (the styleguide)
+ * there), and AskFloatingTrigger, below, takes its place. `responsive={false}` (the styleguide)
  * shows every part at every width. Takes the props SheetTrigger's Slot passes (onClick, ref, aria-expanded…).
  */
 export function AskTrigger({ tr, isMac, responsive = true, className, ...props }: ComponentProps<typeof Button> & {
@@ -232,6 +232,38 @@ export function AskTrigger({ tr, isMac, responsive = true, className, ...props }
       <kbd className={cn(ASK_LABEL, "rounded-[var(--radius-ctl)] border border-border px-1.5 py-0.5", responsive && "hidden xl:inline")}>
         {isMac ? tr.text("ask.panel.shortcut.mac") : tr.text("ask.panel.shortcut.other")}
       </kbd>
+    </Button>
+  );
+}
+
+/**
+ * The same button on a phone or tablet (owner decision, 2026-12-28): a labelled pill floating at the bottom right, in
+ * reach of a thumb, below `lg` only, so exactly one of the two is ever displayed. `z-40` keeps it over the page and
+ * under every overlay (menus, dialogs and sheets are `z-50`, toasts higher still); dashboard/layout.tsx leaves room at the end
+ * of the page so it never rests on the last row. An overlay surface, not a primary: it writes nothing (rule 8).
+ * `floating={false}` (the styleguide) draws it in place at every width.
+ */
+export function AskFloatingTrigger({ tr, floating = true, className, ...props }: ComponentProps<typeof Button> & {
+  tr: Tr;
+  floating?: boolean;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      data-ask-fab=""
+      aria-keyshortcuts={ASK_SHORTCUT_ARIA}
+      lang={tr.locale}
+      className={cn(
+        // `hover:bg-popover`: the ghost hover surface is translucent, and the page would read through the word.
+        "h-12 rounded-full border border-[var(--line-strong)] glass-overlay px-5 hover:border-primary hover:bg-popover has-[>svg]:px-5",
+        floating && "fixed right-4 bottom-[calc(1rem+var(--safe-bottom))] z-40 lg:hidden",
+        className,
+      )}
+      {...props}
+    >
+      <MessageCircleQuestion className="size-5 text-primary" aria-hidden />
+      {tr.text("ask.panel.button")}
     </Button>
   );
 }

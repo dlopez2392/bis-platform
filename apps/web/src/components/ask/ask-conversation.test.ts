@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { makeTr } from "@/lib/record/copy";
 import { m } from "@/lib/messages";
 import {
-  AskConversation, AskEmpty, AskTurnView, AskComposer, AskTrigger, askComposerKeyDown, askAnnouncement,
+  AskConversation, AskEmpty, AskTurnView, AskComposer, AskFloatingTrigger, AskTrigger, askComposerKeyDown, askAnnouncement,
 } from "./ask-conversation";
 import type { AskTurn } from "./ask-model";
 
@@ -245,6 +245,25 @@ describe("AskTrigger: the topbar button", () => {
 
   it("is labelled in the reader's language and carries it", () => {
     expect(html({ tr: es })).toMatch(/aria-label="Preguntar"[^>]*lang="es"|lang="es"[^>]*aria-label="Preguntar"/);
+  });
+});
+
+describe("AskFloatingTrigger: the phone and tablet button", () => {
+  const html = (over: Partial<Parameters<typeof AskFloatingTrigger>[0]> = {}) =>
+    renderToStaticMarkup(createElement(AskFloatingTrigger, { tr: en, ...over }));
+
+  it("shows its word at every width it is displayed at, in the reader's language", () => {
+    expect(html()).toMatch(/<\/svg>Ask<\/button>/);
+    expect(html({ tr: es })).toMatch(/lang="es"[^>]*>.*Preguntar<\/button>/);
+  });
+
+  it("gives way at lg, exactly where the topbar's button appears", () => {
+    expect(html()).toMatch(/class="[^"]*\bfixed\b[^"]*\blg:hidden\b/);
+    expect(renderToStaticMarkup(createElement(AskTrigger, { tr: en, isMac: false }))).toMatch(/\blg:inline-flex\b/);
+  });
+
+  it("floating={false} (the styleguide) is drawn in place", () => {
+    expect(html({ floating: false })).not.toMatch(/\bfixed\b|\blg:hidden\b/);
   });
 });
 

@@ -90,11 +90,10 @@ export function askSessionView(o: { unavailableOn: string | null; pathname: stri
 type Focusable = { focus: () => void; getClientRects: () => { length: number } };
 
 /**
- * Where focus goes when the sheet closes. Radix returns it to the trigger; but below `lg` the trigger is not
- * displayed (the panel was opened from the palette or the shortcut), and after a 404 it is not mounted, and focus
- * would drop to the document. Then: the palette's displayed trigger. Null means "let Radix return it to the trigger".
+ * Where focus goes when the sheet closes: the first of `candidates` that is on screen. Two Ask buttons are mounted
+ * and CSS shows one (the topbar's from `lg`, the floating one below it), and Radix would return focus to whichever
+ * mounted last; after a 404 neither is mounted and the palette's displayed trigger takes it. Null means none is.
  */
-export function askCloseFocusTarget(trigger: Focusable | null, paletteTriggers: readonly Focusable[]): Focusable | null {
-  if (trigger && trigger.getClientRects().length > 0) return null;
-  return paletteTriggers.find((el) => el.getClientRects().length > 0) ?? null;
+export function askCloseFocusTarget(candidates: readonly (Focusable | null)[]): Focusable | null {
+  return candidates.find((el) => el !== null && el.getClientRects().length > 0) ?? null;
 }

@@ -115,14 +115,16 @@ describe("askSessionView: after a 404", () => {
 describe("askCloseFocusTarget: where focus goes when the sheet closes", () => {
   const el = (shown: boolean) => ({ focus: vi.fn(), getClientRects: () => ({ length: shown ? 1 : 0 }) });
 
-  it("leaves it to Radix (the trigger) when the trigger is displayed", () => {
-    expect(askCloseFocusTarget(el(true), [el(true)])).toBeNull();
+  it("goes to the Ask button this width shows, whichever of the two mounted last (mutation: return the first mounted one -> FAILS)", () => {
+    const topbar = el(true);
+    const floating = el(true);
+    expect(askCloseFocusTarget([topbar, el(false), el(true)])).toBe(topbar);
+    expect(askCloseFocusTarget([el(false), floating, el(true)])).toBe(floating);
   });
 
-  it("sends it to the palette's displayed trigger when the Ask trigger is hidden (below lg) or gone (after a 404) (mutation: return null -> FAILS)", () => {
+  it("goes to the palette's displayed trigger when neither Ask button is mounted (after a 404)", () => {
     const phoneIcon = el(true);
-    const desktop = el(false);
-    expect(askCloseFocusTarget(el(false), [desktop, phoneIcon])).toBe(phoneIcon);
-    expect(askCloseFocusTarget(null, [desktop, phoneIcon])).toBe(phoneIcon);
+    expect(askCloseFocusTarget([null, null, el(false), phoneIcon])).toBe(phoneIcon);
+    expect(askCloseFocusTarget([null, null, el(false)])).toBeNull();
   });
 });

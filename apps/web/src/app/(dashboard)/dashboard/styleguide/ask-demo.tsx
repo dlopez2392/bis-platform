@@ -1,6 +1,6 @@
 "use client";
 
-import { ASK_LABEL, AskComposer, AskConversation, AskTrigger } from "@/components/ask/ask-conversation";
+import { ASK_LABEL, AskComposer, AskConversation, AskFloatingTrigger, AskTrigger } from "@/components/ask/ask-conversation";
 import type { AskTurn } from "@/components/ask/ask-model";
 import { makeTr, type Tr } from "@/lib/record/copy";
 import { pseudoLocale } from "@/lib/i18n/pseudo-locale";
@@ -60,6 +60,8 @@ export function AskDemo() {
             <div data-sg-ask-trigger className="flex flex-wrap items-center gap-2">
               <AskTrigger tr={tr} isMac={false} responsive={false} />
               <AskTrigger tr={tr} isMac responsive={false} />
+              {/* The phone and tablet button, drawn in place (in the app it floats at the bottom right below lg). */}
+              <AskFloatingTrigger tr={tr} floating={false} />
             </div>
             {STATES.map((state) => {
               const turns = turnsFor(state, tr, answer);

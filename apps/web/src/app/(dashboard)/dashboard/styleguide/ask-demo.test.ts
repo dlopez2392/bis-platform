@@ -16,6 +16,7 @@ describe("styleguide: the Ask panel", () => {
       expect(col, key).toContain("data-ask-unavailable");
       expect(col, key).toContain('aria-invalid="true"');
       expect(col.match(/data-ask-trigger/g)?.length, key).toBe(2);
+      expect(col.match(/data-ask-fab/g)?.length, key).toBe(1);
       expect(col, key).toContain("<kbd");
       expect(col, key).toContain("data-ask-example");
       expect(col, key).toContain("data-ask-waiting");

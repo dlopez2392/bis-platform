@@ -260,7 +260,9 @@ export default async function DashboardLayout({
             clientTimezone={clientState?.status === "ok" ? clientState.timezone : undefined}
             clientAccountId={clientState?.status === "ok" ? clientState.id : undefined}
           />
-          <div className="flex min-w-0 flex-1 flex-col">
+          {/* Below `lg` the Ask button floats over the page's bottom-right corner (AskFloatingTrigger, in the header
+              below): where it is mounted, the page ends 80px later, so its last row scrolls clear of the button. */}
+          <div className="flex min-w-0 flex-1 flex-col max-lg:[&:has(>header_[data-ask-fab])>main]:pb-[calc(5rem+var(--safe-bottom))]">
             {/* The palette mounts ONCE for the whole dashboard tree. This
                 layout sits ABOVE the [accountId] segment, so it cannot pass an
                 account id down and does not try — CommandPalette derives the
