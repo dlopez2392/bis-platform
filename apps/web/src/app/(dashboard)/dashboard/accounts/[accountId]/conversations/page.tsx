@@ -213,7 +213,7 @@ export default async function ConversationsPage({
       <LocaleProvider locale={locale}>
         <div lang={locale}>
         {header}
-        <div className="grid gap-4 p-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-4 p-6 lg:grid-cols-[320px_minmax(0,1fr)]">
           <div className="block">
             <Suspense fallback={<HeldEmailSkeleton />}>
               <HeldEmailPane db={db} accountId={accountId} timezone={zone.zone} locale={locale} />
@@ -391,13 +391,15 @@ export default async function ConversationsPage({
     <LocaleProvider locale={locale}>
       <div lang={locale}>
       {header}
-      <div className="grid gap-4 p-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 p-6 lg:grid-cols-[320px_minmax(0,1fr)]">
         {/* D-021: below `lg` the two columns above stack into one scroll, so
             showing BOTH panes at once there meant a selected thread rendered
             below the whole list, with no way back to just the list. Below
             `lg`, show exactly one pane: the list when nothing is open, the
             thread (with its own Back link) once something is — `lg:block`
-            brings the list back for the real two-column layout. */}
+            brings the list back for the real two-column layout.
+            `grid-cols-1` (minmax(0,1fr)) on the grid: with no column named, the one column grew to its
+            longest message preview, thousands of pixels past a phone's screen. */}
         <div className={cn(active ? "hidden lg:block" : "block")}>
           <ConversationList
             conversations={conversations}

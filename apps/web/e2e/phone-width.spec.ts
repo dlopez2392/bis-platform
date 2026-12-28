@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { test, expect, type Page } from "./fixtures/test";
 import { buildNavGroups } from "../src/lib/nav-groups";
-import { readClientFixture } from "./support";
+import { readClientFixture, e2eAuthor } from "./support";
 import {
   serviceDb, setClientAccess, listContacts, listForms, upsertVoiceProfile, getVoiceProfile, addTask,
   insertClosedDay, deleteClosedDay, readAccountTimezone, listClosedDaysFrom,
+  createContact, ensureConversation, createMessage,
 } from "@bis/db";
 import { dayKey } from "../src/lib/business-status/status";
 import { m } from "../src/lib/messages";
@@ -432,6 +433,47 @@ test.describe("in-account agency-only routes, agency session on the SAME fixture
     } finally {
       const { error } = await db.from("tasks").delete().eq("id", taskId);
       if (error) throw new Error(`phone-width spec: seeded task cleanup failed: ${error.message}`);
+    }
+  });
+
+  // Found on the live app (2026-12-28): the inbox's one phone column grew to its longest message preview, and the
+  // sweep above missed it because the fixture's inbox is empty. Its own contact and thread, deleted in `finally`;
+  // createMessage only writes the row, nothing is sent.
+  test("a long message preview is cut to the screen at 320 and 375px, never the page's width", async ({ page }) => {
+    const fixture = readClientFixture();
+    if (!fixture) {
+      test.skip(true, "No client fixture at e2e/.auth/client-fixture.json — the setup project creates it; run the full suite.");
+      return;
+    }
+    const db = serviceDb();
+    const contact = await createContact(db, fixture.accountId, { firstName: "Phone", lastName: `Preview ${Date.now()}` }, "e2e", "system");
+    expect(contact.existing, "a contact of its own").toBeFalsy();
+    let conversationId: string | null = null;
+    try {
+      conversationId = (await ensureConversation(db, fixture.accountId, contact.id, "e2e", "system")).id;
+      await createMessage(db, fixture.accountId, {
+        conversationId, channel: "email", direction: "outbound", status: "sent",
+        body: "We can come look at the roof leak over the garage tomorrow morning. ".repeat(8),
+      }, "e2e", "system");
+      const route = `/dashboard/accounts/${fixture.accountId}/conversations`;
+      for (const width of [NARROW_WIDTH, WIDTH]) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await page.goto(route);
+        const row = page.getByRole("main").locator(`[data-conversation-row="${conversationId}"]`);
+        await expect(row).toBeVisible({ timeout: 15_000 });
+        const box = (await row.boundingBox())!;
+        expect(box.x + box.width, `the row ends on screen at ${width}px`).toBeLessThanOrEqual(width);
+        const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(over, `${route} scrolls sideways at ${width}px`).toBeLessThanOrEqual(0);
+      }
+    } finally {
+      if (conversationId) {
+        const msgs = await db.from("messages").delete().eq("conversation_id", conversationId);
+        const convo = await db.from("conversations").delete().eq("id", conversationId);
+        if (msgs.error || convo.error) console.error(`phone-width spec: thread cleanup failed: ${(msgs.error ?? convo.error)!.message}`);
+      }
+      const { error } = await e2eAuthor(db.from("contacts").delete()).eq("id", contact.id);
+      if (error) console.error(`phone-width spec: contact cleanup failed: ${error.message}`);
     }
   });
 
