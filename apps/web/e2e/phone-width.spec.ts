@@ -491,15 +491,25 @@ test.describe("the floating Ask button, client session", () => {
     for (const width of [NARROW_WIDTH, WIDTH]) {
       await assertNoPageScroll(page, `${base}/dashboard`, width, { isAgency: false, inAccount: true });
       await expect(ask, `exactly one Ask button at ${width}px`).toHaveCount(1);
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      const gap = await page.evaluate(() => {
-        const fab = document.querySelector("[data-ask-fab]")!.getBoundingClientRect();
-        const last = document.querySelector("main")!.lastElementChild!.getBoundingClientRect();
-        return { inView: fab.left >= 0 && fab.right <= innerWidth && fab.bottom <= innerHeight, clear: fab.top - last.bottom, height: fab.height };
-      });
-      expect(gap.inView, `the button is on screen at ${width}px`).toBe(true);
-      expect(gap.height, "a thumb-sized target").toBeGreaterThanOrEqual(44);
-      expect(gap.clear, `the end of the page is above the button at ${width}px`).toBeGreaterThanOrEqual(0);
+      // Retried: the page streams in behind its skeleton, so one measurement can catch it still growing. The last
+      // element that is DRAWN, since React parks zero-size streaming nodes at the end; and the shell's own room at
+      // the end of the page (80px), which is what this check is about and which a skeleton already carries.
+      await expect(async () => {
+        const gap = await page.evaluate(() => {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          const main = document.querySelector("main")!;
+          const fab = document.querySelector("[data-ask-fab]")!.getBoundingClientRect();
+          const last = Array.from(main.children).map((el) => el.getBoundingClientRect()).filter((r) => r.height > 0).at(-1)!;
+          return {
+            inView: fab.left >= 0 && fab.right <= innerWidth && fab.bottom <= innerHeight,
+            clear: fab.top - last.bottom, height: fab.height, room: parseFloat(getComputedStyle(main).paddingBottom),
+          };
+        });
+        expect(gap.inView, `the button is on screen at ${width}px`).toBe(true);
+        expect(gap.height, "a thumb-sized target").toBeGreaterThanOrEqual(44);
+        expect(gap.room, "the page leaves room for the button").toBeGreaterThanOrEqual(80);
+        expect(gap.clear, `the end of the page is above the button at ${width}px`).toBeGreaterThanOrEqual(0);
+      }).toPass({ timeout: 10_000 });
       await ask.click();
       const panel = page.getByRole("dialog", { name: "Ask a question" });
       await expect(panel).toBeVisible();
